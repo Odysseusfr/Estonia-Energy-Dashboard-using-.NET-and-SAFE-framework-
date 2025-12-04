@@ -15,6 +15,7 @@ open Shared
 type Report = {
     Location: LocationResponse
     Crimes: CrimeResponse array
+    Weather: WeatherResponse
 }
 
 type ServerState =
@@ -36,6 +37,7 @@ type Msg =
     | PostcodeChanged of string
     | GotReport of Report
     | ErrorMsg of exn
+    | Clear
 
 /// The init function is called to start the message pump with an initial view.
 let init () =
@@ -55,11 +57,12 @@ let dojoApi =
 let getResponse postcode = async {
     let! location = dojoApi.GetDistance postcode
     let! crimes = dojoApi.GetCrimes postcode
+    let! weather = dojoApi.GetWeather postcode
     (* Task 4.4 WEATHER: Fetch the weather from the API endpoint you created.
        Then, save its value into the Report below. You'll need to add a new
        field to the Report type first, though! *)
 
-    return { Location = location; Crimes = crimes }
+    return { Location = location; Crimes = crimes ; Weather = weather}
 }
 
 /// The update function knows how to update the model given a message.
@@ -80,12 +83,26 @@ let update msg model =
         Cmd.none
 
     | PostcodeChanged p ->
+        let validationError =
+            if Validation.isValidPostcode p then
+                None
+            else
+                Some "Invalid postcode"
         {
             model with
                 Postcode = p
                 (* Task 2.2 Validation. Use the Validation.isValidPostcode function to implement client-side form validation.
                Note that the validation is the same shared code that runs on the server! *)
-                ValidationError = None
+                ValidationError = validationError
+        },
+        Cmd.none
+    
+    | Clear ->
+        { model with
+            Postcode = ""
+            ValidationError = None
+            Report = None
+            ServerState = Idle
         },
         Cmd.none
 
@@ -98,6 +115,7 @@ let update msg model =
                 ServerState = ServerError e.Message
         },
         SweetAlert.Run errorAlert
+
 
 [<AutoOpen>]
 module ViewParts =
@@ -149,12 +167,13 @@ module ViewParts =
         widget "Map" [
             PigeonMaps.map [
                 (* Task 3.2 MAP: Set the center of the map using map.center, supply the lat/long value as input. *)
-
+                map.center (lr.Location.LatLong.Latitude,lr.Location.LatLong.Longitude)
                 (* Task 3.3 MAP: Update the Zoom to 15. *)
-                map.zoom 12
+                map.zoom 15
                 map.height 500
                 map.markers [
                 (* Task 3.4 MAP: Create a marker for the map. Use the makeMarker function above. *)
+                makeMarker (lr.Location.LatLong.Latitude,lr.Location.LatLong.Longitude)
                 ]
             ]
         ]
@@ -227,7 +246,7 @@ let navbar =
                                 prop.style [ style.color.white; style.transform.scaleX -1 ]
                                 prop.children [ Html.i [ prop.className "fas fa-unlock-alt" ] ]
                             ]
-                            Html.span [ prop.style [ style.color.white ]; prop.text "SAFE Dojo" ]
+                            Html.span [ prop.style [ style.color.white ]; prop.text "UK Crime Report" ]
                         ]
                     ]
                 ]
@@ -319,6 +338,13 @@ let view (model: Model) dispatch =
                                     prop.text "Fetch"
                                 ]
                             ]
+                            Bulma.control.div [
+                                Bulma.button.a [
+                                    color.isWarning
+                                    prop.onClick (fun _ -> dispatch Clear)
+                                    prop.text "Clear"
+                                ]
+                            ]
                         ]
                     ]
                 ]
@@ -338,11 +364,14 @@ let view (model: Model) dispatch =
                                     (* Task 4.5 WEATHER: Generate the view code for the weather tile
                                            using the weatherWidget function, supplying the weather data
                                            from the report value, and include it here as part of the list *)
+                                        weatherWidget report.Weather
                                     ]
                                 ]
                             (* Task 3.1 MAP: Call the mapWidget function here, which creates a
                                    widget to display a map using the React ReCharts component. The function
                                    takes in a LocationResponse value as input and returns a ReactElement. *)
+                            
+                                mapWidget report.Location
                             ]
                         ]
                         Bulma.column [ column.is7; prop.children [ crimeWidget report.Crimes ] ]

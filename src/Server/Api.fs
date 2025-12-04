@@ -49,13 +49,16 @@ let getWeather postcode = async {
        the given postcode. Use the GeoLocation.getLocation, Weather.getWeatherForPosition and
        asWeatherResponse functions to create and return a WeatherResponse instead of the stub.
        Don't forget to use let! instead of let to "await" the Task. *)
+    let! location = GeoLocation.getLocation postcode
+    let! weather = Weather.getWeatherForPosition location.LatLong
+    let weatherResponse = asWeatherResponse weather
 
-    let emptyWeather = {
-        WeatherType = WeatherType.Clear
-        Temperature = 0.
-    }
+    // let emptyWeather = {
+    //     WeatherType = WeatherType.Clear
+    //     Temperature = 0.
+    // }
 
-    return emptyWeather
+    return weatherResponse
 }
 
 let dojoApi = {
@@ -63,7 +66,8 @@ let dojoApi = {
 
     (* Task 1.1 CRIME: Bind the getCrimeReport function to the GetCrimes method to
          return crime data. Use the above GetDistance field as an example. *)
-    GetCrimes = fun postcode -> async { return Array.empty }
+    GetCrimes = getCrimeReport
 
 (* Task 4.2 WEATHER: Hook up the weather endpoint to the getWeather function. *)
+    GetWeather = getWeather
 }
