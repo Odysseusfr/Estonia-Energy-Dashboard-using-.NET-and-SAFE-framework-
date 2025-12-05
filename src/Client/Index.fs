@@ -1,230 +1,290 @@
 module Index
 
 open Elmish
-
 open Feliz
 open Feliz.Bulma
 open Feliz.Recharts
-open Feliz.PigeonMaps
-open Elmish.SweetAlert
-
 open Fable.Remoting.Client
 open Shared
 
-/// The different elements of the completed report.
-type Report = {
-    Location: LocationResponse
-    Crimes: CrimeResponse array
-    Weather: WeatherResponse
-}
+// ----------------- State -----------------
 
 type ServerState =
     | Idle
     | Loading
     | ServerError of string
 
-/// The overall data model driving the view.
 type Model = {
-    Postcode: string
-    ValidationError: string option
     ServerState: ServerState
-    Report: Report option
+    CurrentPrice: EnergyPricePoint option
+    PriceStartDate: string
+    PriceEndDate: string
+    PriceSeries: EnergyPricePoint array option
+    Error: string option
+    SystemStatus: SystemStatusPoint option
 }
 
-/// The different types of messages in the system.
 type Msg =
-    | GetReport
-    | PostcodeChanged of string
-    | GotReport of Report
-    | ErrorMsg of exn
-    | Clear
+    | LoadCurrentPrice
+    | GotCurrentPrice of EnergyPricePoint
+    | PriceStartChanged of string
+    | PriceEndChanged of string
+    | LoadPriceRange
+    | GotPriceRange of EnergyPricePoint array
+    | LoadSystemStatus
+    | GotSystemStatus of SystemStatusPoint
+    | ErrorMsg of string
 
-/// The init function is called to start the message pump with an initial view.
-let init () =
-    {
-        Postcode = ""
-        Report = None
-        ValidationError = None
-        ServerState = Idle
-    },
-    Cmd.none
+let today = System.DateTime.Today
+let defaultStart = today.AddDays(-1.0).ToString("yyyy-MM-dd")
+let defaultEnd = today.ToString("yyyy-MM-dd")
 
 let dojoApi =
     Remoting.createApi ()
     |> Remoting.withRouteBuilder Route.builder
     |> Remoting.buildProxy<IDojoApi>
 
-let getResponse postcode = async {
-    let! location = dojoApi.GetDistance postcode
-    let! crimes = dojoApi.GetCrimes postcode
-    let! weather = dojoApi.GetWeather postcode
-    (* Task 4.4 WEATHER: Fetch the weather from the API endpoint you created.
-       Then, save its value into the Report below. You'll need to add a new
-       field to the Report type first, though! *)
+let init () =
+    let model = {
+        ServerState = Idle
+        CurrentPrice = None
+        PriceStartDate = defaultStart
+        PriceEndDate = defaultEnd
+        PriceSeries = None
+        Error = None
+        SystemStatus = None
+    }
 
-    return { Location = location; Crimes = crimes ; Weather = weather}
+    model,
+    Cmd.batch [
+        Cmd.ofMsg LoadCurrentPrice
+        Cmd.ofMsg LoadSystemStatus
+    ]
+
+// ----------------- Helpers -----------------
+
+let toIsoStartEnd (startDateStr: string) (endDateStr: string) =
+    let parseDate (s: string) =
+        let d = System.DateTime.Parse(s).Date
+        System.DateTime.SpecifyKind(d, System.DateTimeKind.Utc)
+
+    let startDateUtc = parseDate startDateStr
+    let endDateUtc   = parseDate endDateStr
+
+    let startDay = startDateUtc.ToString("yyyy-MM-dd")
+    let endDay   = endDateUtc.ToString("yyyy-MM-dd")
+
+    let startIso = sprintf "%sT00:00:00Z" startDay
+    let endIso   = sprintf "%sT23:59:59Z" endDay
+
+    startIso, endIso
+
+let loadCurrentPrice () = async {
+    let! p = dojoApi.GetEnergy ()
+    return p
 }
 
-/// The update function knows how to update the model given a message.
+let loadPriceRange (startDateStr: string, endDateStr: string) = async {
+    let startIso, endIso = toIsoStartEnd startDateStr endDateStr
+    let! series = dojoApi.GetEnergyRange startIso endIso
+    return series
+}
+
+let loadSystemStatus () = async {
+    let! s = dojoApi.GetSystemLatest ()
+    return s
+}
+
+// ----------------- Update -----------------
+
 let update msg model =
     match msg with
-    | GetReport ->
-        match model.ValidationError with
-        | None -> { model with ServerState = Loading }, Cmd.OfAsync.either getResponse model.Postcode GotReport ErrorMsg
-        | _ -> model, Cmd.none
+    | LoadCurrentPrice ->
+        { model with ServerState = Loading; Error = None },
+        Cmd.OfAsync.either loadCurrentPrice () GotCurrentPrice (fun ex -> ErrorMsg ex.Message)
 
-    | GotReport response ->
-        {
-            model with
-                ValidationError = None
-                Report = Some response
-                ServerState = Idle
-        },
-        Cmd.none
-
-    | PostcodeChanged p ->
-        let validationError =
-            if Validation.isValidPostcode p then
-                None
-            else
-                Some "Invalid postcode"
-        {
-            model with
-                Postcode = p
-                (* Task 2.2 Validation. Use the Validation.isValidPostcode function to implement client-side form validation.
-               Note that the validation is the same shared code that runs on the server! *)
-                ValidationError = validationError
-        },
-        Cmd.none
-    
-    | Clear ->
+    | GotCurrentPrice price ->
         { model with
-            Postcode = ""
-            ValidationError = None
-            Report = None
+            CurrentPrice = Some price
             ServerState = Idle
-        },
+            Error = None },
         Cmd.none
 
-    | ErrorMsg e ->
-        let errorAlert =
-            SimpleAlert(e.Message).Title("Try another postcode").Type(AlertType.Error)
+    | PriceStartChanged s ->
+        { model with PriceStartDate = s }, Cmd.none
 
-        {
-            model with
-                ServerState = ServerError e.Message
-        },
-        SweetAlert.Run errorAlert
+    | PriceEndChanged s ->
+        { model with PriceEndDate = s }, Cmd.none
 
+    | LoadPriceRange ->
+        { model with ServerState = Loading; Error = None },
+        Cmd.OfAsync.either
+            loadPriceRange
+            (model.PriceStartDate, model.PriceEndDate)
+            GotPriceRange
+            (fun ex -> ErrorMsg ex.Message)
+
+    | GotPriceRange series ->
+        { model with
+            PriceSeries = Some series
+            ServerState = Idle
+            Error = None },
+        Cmd.none
+
+    | LoadSystemStatus ->
+        { model with ServerState = Loading; Error = None },
+        Cmd.OfAsync.either
+            loadSystemStatus
+            ()
+            GotSystemStatus
+            (fun ex -> ErrorMsg ex.Message)
+
+    | GotSystemStatus status ->
+        { model with
+            SystemStatus = Some status
+            ServerState = Idle },
+        Cmd.none
+
+    | ErrorMsg msg ->
+        { model with
+            ServerState = ServerError msg
+            Error = Some msg },
+        Cmd.none
+
+// ----------------- View parts -----------------
 
 [<AutoOpen>]
 module ViewParts =
     let widget (title: string) (content: ReactElement list) =
-        Bulma.box [ prop.children [ Bulma.subtitle title; yield! content ] ]
-
-    let crimeWidget crimes =
-        let cleanData =
-            crimes
-            |> Array.map (fun c ->
-                let cleansed = c.Crime.[0..0].ToUpper() + c.Crime.[1..].Replace('-', ' ')
-                { c with Crime = cleansed })
-
-        widget "Crime" [
-            Recharts.barChart [
-                barChart.layout.vertical
-                barChart.data cleanData
-                barChart.width 600
-                barChart.height 500
-                barChart.children [
-                    Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (4, 4) ]
-                    Recharts.xAxis [ xAxis.number ]
-                    Recharts.yAxis [ yAxis.dataKey (fun point -> point.Crime); yAxis.width 200; yAxis.category ]
-                    Recharts.tooltip []
-                    Recharts.bar [
-                        bar.legendType.star
-                        bar.isAnimationActive true
-                        bar.animationEasing.ease
-                        bar.dataKey (fun point -> point.Incidents)
-                        bar.fill "#8884d8"
+        Bulma.box [
+            prop.style [
+                style.boxShadow(0, 1, "rgba(0,0,0,0.06)")
+                style.border(2, borderStyle.dashed, "#d9e1ec")
+                style.borderRadius 10
+                style.backgroundColor "#ffffff"
+            ]
+            prop.children [
+                Bulma.subtitle [
+                    prop.style [
+                        style.marginBottom 10
+                        style.fontSize (length.em 1.2)
                     ]
+                    prop.text title
                 ]
+                yield! content
             ]
         ]
 
-    let makeMarker latLong =
-        PigeonMaps.marker [
-            marker.anchor latLong
-            marker.render (fun marker -> [
-                Html.i [
-                    if marker.hovered then
-                        prop.style [ style.color.red; style.cursor.pointer ]
-                    prop.className [ "fa"; "fa-map-marker"; "fa-2x" ]
-                ]
-            ])
-        ]
-
-    let mapWidget (lr: LocationResponse) =
-        widget "Map" [
-            PigeonMaps.map [
-                (* Task 3.2 MAP: Set the center of the map using map.center, supply the lat/long value as input. *)
-                map.center (lr.Location.LatLong.Latitude,lr.Location.LatLong.Longitude)
-                (* Task 3.3 MAP: Update the Zoom to 15. *)
-                map.zoom 15
-                map.height 500
-                map.markers [
-                (* Task 3.4 MAP: Create a marker for the map. Use the makeMarker function above. *)
-                makeMarker (lr.Location.LatLong.Latitude,lr.Location.LatLong.Longitude)
-                ]
-            ]
-        ]
-
-    let weatherWidget weatherReport =
-        widget "Weather" [
-            Html.div [
-                Bulma.image [
-                    prop.children [
-                        Html.img [
-                            prop.style [ style.height 100 ]
-                            prop.src (
-                                sprintf
-                                    "https://raw.githubusercontent.com/erikflowers/weather-icons/master/svg/wi-%s.svg"
-                                    weatherReport.WeatherType.IconName
-                            )
+    let energyWidget (energy: EnergyPricePoint) =
+        widget "Current electricity price (Estonia)" [
+            Bulma.table [
+                table.isFullWidth
+                table.isStriped
+                prop.children [
+                    Html.tbody [
+                        Html.tr [
+                            Html.th "Area"
+                            Html.td energy.Area
+                        ]
+                        Html.tr [
+                            Html.th "Time"
+                            // pas de format custom pour éviter le souci Fable
+                            Html.td (energy.Time.ToString())
+                        ]
+                        Html.tr [
+                            Html.th "Price"
+                            Html.td (sprintf "%.2f €/MWh" energy.PriceEurPerMWh)
                         ]
                     ]
                 ]
-                Bulma.table [
-                    table.isNarrow
-                    table.isFullWidth
-                    prop.style [ style.marginTop 37 ]
-                    prop.children [
-                        Html.tbody [
-                            Html.tr [
-                                Html.th "Temp"
-                                (* Task 4.7 WEATHER: Get the temperature from the given weather report
-                                   and display it here instead of an empty string.
-                                   Hint: Use sprintf with "%.2f" to round the temperature to 2 decimal points
-                                   (look at the locationWidget for an example) *)
-                                Html.td ""
+            ]
+        ]
+
+    let energyHistoryWidget (series: EnergyPricePoint array) =
+        widget "Evolution of prices over time" [
+            Recharts.responsiveContainer [
+                responsiveContainer.height 350
+
+                // <- c'est ici qu'on passe le LineChart
+                responsiveContainer.chart (
+                    Recharts.lineChart [
+                        lineChart.data series
+                        lineChart.margin (10, 10, 10, 10)
+                        lineChart.children [
+                            Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
+                            Recharts.xAxis [ xAxis.dataKey (fun p -> p.Time) ]
+                            Recharts.yAxis [ yAxis.dataKey (fun p -> p.PriceEurPerMWh) ]
+                            Recharts.tooltip []
+                            Recharts.line [
+                                line.isAnimationActive true
+                                line.monotone
+                                line.dataKey (fun p -> p.PriceEurPerMWh)
                             ]
                         ]
                     ]
-                ]
+                )
             ]
         ]
 
-    let locationWidget model =
-        widget "Location" [
+
+    let systemStatusWidget (s: SystemStatusPoint) =
+        widget "System status (Estonia – latest reading)" [
             Bulma.table [
-                table.isNarrow
                 table.isFullWidth
+                table.isHoverable
                 prop.children [
                     Html.tbody [
-                        Html.tr [ Html.th "Region"; Html.td model.Location.Location.Region ]
-                        Html.tr [ Html.th "Town"; Html.td model.Location.Location.Town ]
                         Html.tr [
-                            Html.th "Distance to London"
-                            Html.td (sprintf "%.2fKM" model.Location.DistanceToLondon)
+                            Html.th "Time (EE)"
+                            Html.td s.Time
+                        ]
+                        Html.tr [
+                            Html.th "Production (MW)"
+                            Html.td (sprintf "%.1f" s.Production)
+                        ]
+                        Html.tr [
+                            Html.th "Consumption (MW)"
+                            Html.td (sprintf "%.1f" s.Consumption)
+                        ]
+                        Html.tr [
+                            Html.th "Frequency (Hz)"
+                            Html.td (
+                                match s.Frequency with
+                                | Some f -> sprintf "%.2f" f
+                                | None -> "-"
+                            )
+                        ]
+                        Html.tr [
+                            Html.th "System balance (MW)"
+                            Html.td (
+                                match s.SystemBalance with
+                                | Some b -> sprintf "%.1f" b
+                                | None -> "-"
+                            )
+                        ]
+                        Html.tr [
+                            Html.th "AC balance (MW)"
+                            Html.td (
+                                match s.AcBalance with
+                                | Some b -> sprintf "%.1f" b
+                                | None -> "-"
+                            )
+                        ]
+                        Html.tr [
+                            Html.th "Renewable production (MW)"
+                            Html.td (
+                                match s.ProductionRenewable with
+                                | Some r -> sprintf "%.1f" r
+                                | None -> "-"
+                            )
+                        ]
+                        Html.tr [
+                            Html.th "Solar production (MW)"
+                            Html.td (
+                                match s.SolarEnergyProduction with
+                                | Some r -> sprintf "%.1f" r
+                                | None -> "-"
+                            )
                         ]
                     ]
                 ]
@@ -233,20 +293,26 @@ module ViewParts =
 
 let navbar =
     Bulma.navbar [
-        color.isInfo
+        color.isPrimary
+        prop.style [
+            style.position.sticky
+            style.top 0
+            style.zIndex 1000
+            style.backgroundColor "#0084ffff"
+            style.minHeight (length.vh 8)
+        ]
         prop.children [
             Bulma.navbarBrand.a [
-                prop.href "https://safe-stack.github.io/docs/"
-                prop.target "_"
                 prop.children [
                     Bulma.navbarItem.div [
                         Bulma.title [
-                            Bulma.icon [
-                                icon.isLarge
-                                prop.style [ style.color.white; style.transform.scaleX -1 ]
-                                prop.children [ Html.i [ prop.className "fas fa-unlock-alt" ] ]
+                            Html.span [
+                                prop.style [
+                                    style.color.white
+                                    style.fontWeight.bold
+                                ]
+                                prop.text "Bonus Coursework | Estonia Energy Dashboard"
                             ]
-                            Html.span [ prop.style [ style.color.white ]; prop.text "UK Crime Report" ]
                         ]
                     ]
                 ]
@@ -254,95 +320,101 @@ let navbar =
         ]
     ]
 
-/// The view function knows how to render the UI given a model, as well as to dispatch new messages based on user actions.
+
 let view (model: Model) dispatch =
     Html.div [
-        prop.style [ style.backgroundColor "#eeeeee57"; style.minHeight (length.vh 100) ]
+        prop.style [
+            style.backgroundColor "#dcf5f2ff"
+            style.minHeight (length.vh 100)
+        ]
         prop.children [
             navbar
+
+            // Hero / intro
             Bulma.section [
-                Bulma.box [
-                    Bulma.level [
-                        Bulma.levelLeft [
-                            Bulma.levelItem [ Bulma.label "Postcode" ]
-                            Bulma.levelItem [
-                                Html.span [
-                                    prop.children [
-                                        Html.text "Example postcodes: "
-                                        let postcodes = [ "EC2A 4NE"; "E1 7QA"; "NG7 4ED"; "TR11 4GE"; "EH1 2EU" ]
-
-                                        yield!
-                                            [
-                                                for postcode in postcodes do
-                                                    Html.text ", "
-
-                                                    Html.a [
-                                                        prop.text postcode
-                                                        prop.onClick (fun _ -> dispatch (PostcodeChanged postcode))
-                                                    ]
-                                            ]
-                                            |> List.tail
-                                    ]
-                                ]
+                Bulma.container [
+                    Bulma.box [
+                        prop.style [
+                            style.borderRadius 10
+                            style.boxShadow( 0, 10, "rgba(0,0,0,0.12)")
+                            style.backgroundColor "#FF8C00"
+                        ]
+                        prop.children [
+                            Bulma.title [
+                                color.hasTextWhite
+                                prop.text "Real-time electricity insights for Estonia"
+                            ]
+                            Bulma.subtitle [
+                                color.hasTextWhite
+                                prop.text "This dashboard monitors current prices, system balance and historical trends using Elering data."
                             ]
                         ]
                     ]
-                    Bulma.field.div [
-                        field.hasAddons
-                        prop.children [
-                            Bulma.control.div [
-                                control.hasIconsLeft
-                                prop.style [ style.width (length.percent 100) ]
-                                control.hasIconsRight
-                                prop.children [
-                                    Bulma.input.text [
-                                        if model.ValidationError.IsSome then
-                                            color.isDanger
-                                        else
-                                            color.isInfo
-                                        prop.style [ style.textTransform.uppercase ]
-                                        prop.value model.Postcode
-                                        prop.onChange (PostcodeChanged >> dispatch)
-                                    ]
-                                    Bulma.icon [
-                                        icon.isLeft
-                                        prop.children [ Html.i [ prop.className "fas fa-home" ] ]
-                                    ]
-                                    match model.ValidationError with
-                                    | Some _ ->
-                                        Bulma.icon [
-                                            icon.isRight
-                                            prop.children [ Html.i [ prop.className "fas fa-times" ] ]
+                ]
+            ]
+
+            // Section 1 : overview (one big box + one refresh button)
+            Bulma.section [
+                prop.style [ style.marginTop -50 ]   // <-- diminue encore le trou bleu
+                prop.children [
+                    Bulma.container [
+                        Bulma.box [
+                            prop.style [
+                                style.boxShadow( 0, 8, "rgba(0, 20, 60, 0.12)")
+                                style.borderRadius 8
+                                style.backgroundColor "#FFFFFF"
+                            ]
+                            prop.children [
+                                // titre + bouton unique
+                                Bulma.level [
+                                    Bulma.levelLeft [
+                                        Bulma.levelItem [
+                                            Bulma.title [
+                                                color.isDark
+                                                prop.text "Real-time overview"
+                                            ]
                                         ]
-                                    | None ->
-                                        Bulma.icon [
-                                            icon.isRight
-                                            prop.children [ Html.i [ prop.className "fas fa-check" ] ]
+                                    ]
+                                    Bulma.levelRight [
+                                        Bulma.levelItem [
+                                            Bulma.button.a [
+                                                color.hasTextWhite
+                                                if model.ServerState = Loading then button.isLoading
+                                                prop.style [
+                                                    style.fontSize (length.em 1.0)
+                                                    style.fontWeight.bold
+                                                    style.backgroundColor "#3388FF"
+                                                ]
+                                                prop.text "Refresh overview"
+                                                prop.onClick (fun _ ->
+                                                    // Un seul bouton qui déclenche les deux chargements
+                                                    dispatch LoadCurrentPrice
+                                                    dispatch LoadSystemStatus
+                                                )
+                                            ]
                                         ]
-                                    Bulma.help [
-                                        if model.ValidationError.IsNone then
-                                            color.isPrimary
-                                        else
-                                            color.isDanger
-                                        prop.text (model.ValidationError |> Option.defaultValue "")
                                     ]
                                 ]
-                            ]
-                            Bulma.control.div [
-                                Bulma.button.a [
-                                    color.isInfo
-                                    prop.onClick (fun _ -> dispatch GetReport)
-                                    prop.disabled (model.ValidationError.IsSome)
-                                    if (model.ServerState = Loading) then
-                                        button.isLoading
-                                    prop.text "Fetch"
-                                ]
-                            ]
-                            Bulma.control.div [
-                                Bulma.button.a [
-                                    color.isWarning
-                                    prop.onClick (fun _ -> dispatch Clear)
-                                    prop.text "Clear"
+
+                                // Les deux widgets dans le même grand box, chacun dans sa colonne
+                                Bulma.columns [
+                                    Bulma.column [
+                                        column.isHalf
+                                        prop.children [
+                                            match model.CurrentPrice with
+                                            | Some p -> energyWidget p
+                                            | None -> Html.p "No price data yet."
+                                        ]
+                                    ]
+
+                                    Bulma.column [
+                                        column.isHalf
+                                        prop.children [
+                                            match model.SystemStatus with
+                                            | Some s -> systemStatusWidget s
+                                            | None -> Html.p "No system status data yet."
+                                        ]
+                                    ]
                                 ]
                             ]
                         ]
@@ -350,33 +422,112 @@ let view (model: Model) dispatch =
                 ]
             ]
 
-            match model.Report, model.ServerState with
-            | None, (Idle | Loading) -> ()
-            | _, ServerError _ -> ()
-            | Some report, _ ->
-                Bulma.section [
-                    Bulma.columns [
-                        Bulma.column [
+            // Section 2 : historical prices
+            Bulma.section [
+                Bulma.container [
+                    prop.style [ style.marginTop -60 ]
+                    prop.children [
+                        Bulma.box [
+                            prop.style [
+                                style.boxShadow( 0, 8, "rgba(0, 20, 60, 0.12)")
+                                style.borderRadius 8
+                                style.backgroundColor "#FFFFFF"
+
+                            ]
                             prop.children [
-                                Bulma.columns [
-                                    Bulma.column [ column.isThreeFifths; prop.children [ locationWidget report ] ]
-                                    Bulma.column [
-                                    (* Task 4.5 WEATHER: Generate the view code for the weather tile
-                                           using the weatherWidget function, supplying the weather data
-                                           from the report value, and include it here as part of the list *)
-                                        weatherWidget report.Weather
+                                Bulma.level [
+                                    Bulma.levelLeft [
+                                        Bulma.levelItem [
+                                            Bulma.title [
+                                                prop.text "Over time evolution of electricity price"
+                                            ]
+                                        ]
                                     ]
                                 ]
-                            (* Task 3.1 MAP: Call the mapWidget function here, which creates a
-                                   widget to display a map using the React ReCharts component. The function
-                                   takes in a LocationResponse value as input and returns a ReactElement. *)
-                            
-                                mapWidget report.Location
+
+                                Bulma.field.div [
+                                    field.isGrouped
+                                    prop.children [
+                                        Bulma.control.div [
+                                            prop.style [
+                                                style.display.flex
+                                                style.alignItems.center
+                                                style.marginRight 15
+                                            ]
+                                            prop.children [
+                                                Html.span [
+                                                    prop.text "From"
+                                                    prop.style [
+                                                        style.fontWeight.bold
+                                                        style.fontSize (length.em 1.0)
+                                                        style.marginRight 8
+                                                    ]
+                                                ]
+                                                Bulma.input.date [
+                                                    prop.value model.PriceStartDate
+                                                    prop.onChange (PriceStartChanged >> dispatch)
+                                                ]
+                                            ]
+                                        ]
+                                        Bulma.control.div [
+                                            prop.style [
+                                                style.display.flex
+                                                style.alignItems.center
+                                                style.marginRight 15
+                                            ]
+                                            prop.children [
+                                                Html.span [
+                                                    prop.text "To"
+                                                    prop.style [
+                                                        style.fontWeight.bold
+                                                        style.fontSize (length.em 1.0)
+                                                        style.marginRight 8
+                                                    ]
+                                                ]
+                                                Bulma.input.date [
+                                                    prop.value model.PriceEndDate
+                                                    prop.onChange (PriceEndChanged >> dispatch)
+                                                ]
+                                            ]
+                                        ]
+                                        Bulma.control.div [
+                                            Bulma.button.a [
+                                                // color.isLink
+                                                color.hasTextWhite
+                                                if model.ServerState = Loading then button.isLoading
+                                                prop.style [
+                                                    style.fontSize (length.em 1.0)
+                                                    style.fontWeight.bold
+                                                    style.backgroundColor "#3388FF"
+                                                ]
+                                                prop.text "Load prices"
+                                                prop.onClick (fun _ -> dispatch LoadPriceRange)
+                                            ]
+                                        ]
+                                    ]
+                                ]
+                                match model.PriceSeries with
+                                | Some series when series.Length > 0 ->
+                                    energyHistoryWidget series
+                                | _ ->
+                                    Html.p "Choose a date range and click \"Load prices\" to see the chart."
                             ]
                         ]
-                        Bulma.column [ column.is7; prop.children [ crimeWidget report.Crimes ] ]
                     ]
                 ]
+            ]
 
+            // Error notification
+            match model.Error with
+            | Some err ->
+                Bulma.section [
+                    Bulma.container [
+                        Bulma.notification [
+                            color.isDanger
+                            prop.text err
+                        ]
+                    ]
+                ]
+            | None -> Html.none
         ]
     ]
