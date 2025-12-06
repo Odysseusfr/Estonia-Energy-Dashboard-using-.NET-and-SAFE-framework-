@@ -3,9 +3,10 @@ module Route =
     let builder = sprintf "/api/%s/%s"
 
 type EnergyPricePoint = {
-    Time: string              // <-- string, pas DateTime
-    PriceEurPerMWh: float
-    Area: string
+    Time : string
+    DisplayDate : string
+    Area : string
+    PriceEurPerMWh : float
 }
 
 type SystemStatusPoint = {
@@ -21,8 +22,16 @@ type SystemStatusPoint = {
 }
 
 type WeatherForecastPoint = {
-    Time: string
-    Temperature: float option
+    Time : string
+    DisplayDate : string
+    Temperature : float option
+}
+
+type CorrelatedPoint = {
+    Time : string
+    DisplayDate : string
+    Price : float option
+    Temperature : float option
 }
 
 type IDojoApi = {

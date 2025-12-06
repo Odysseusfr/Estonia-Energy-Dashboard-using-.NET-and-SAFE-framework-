@@ -4,8 +4,11 @@ open System
 open FSharp.Data
 open Shared
 
+// ======================= Energy =======================
+
 [<AutoOpen>]
 module Energy =
+
     [<Literal>]
     let SampleCurrent =
         """{"success":true,"data":[{"timestamp":1764940500,"price":154.8600}]}"""
@@ -36,28 +39,37 @@ module Energy =
 
             let point = resp.Data |> Seq.head
 
-            let time =
-                let utc =
-                    DateTimeOffset.FromUnixTimeSeconds(point.Timestamp)
-                        .UtcDateTime
-                let tz = TimeZoneInfo.FindSystemTimeZoneById("Europe/Tallinn")
-                let estonianTime = TimeZoneInfo.ConvertTimeFromUtc(utc, tz)
-                estonianTime.ToString("O")
+            let utc =
+                DateTimeOffset.FromUnixTimeSeconds(point.Timestamp)
+                    .UtcDateTime
 
-            let result : EnergyPricePoint = {
-                Time = time
-                PriceEurPerMWh = float point.Price
-                Area = "EE"
-            }
+            let tz = TimeZoneInfo.FindSystemTimeZoneById("Europe/Tallinn")
+            let estonianTime = TimeZoneInfo.ConvertTimeFromUtc(utc, tz)
+
+            let timeIso      = estonianTime.ToString("O")
+            let displayDate  = estonianTime.ToString("yyyy-MM-dd")
+
+            let result : EnergyPricePoint =
+                { Time           = timeIso
+                  DisplayDate    = displayDate
+                  PriceEurPerMWh = float point.Price
+                  Area           = "EE" }
 
             return result
+
         with ex ->
             printfn "Failed to fetch energy price data: %O" ex
-            return {
-                Time = DateTime.UtcNow.ToString("O")
-                PriceEurPerMWh = 0.
-                Area = "EE"
-            }
+
+            let now = DateTime.UtcNow
+            let timeIso     = now.ToString("O")
+            let displayDate = now.ToString("yyyy-MM-dd")
+
+            return
+                { Time           = timeIso
+                  DisplayDate    = displayDate
+                  PriceEurPerMWh = 0.
+                  Area           = "EE" }
+
     }
 
     let getEnergyPriceRange (startIso: string) (endIso: string) = async {
@@ -71,24 +83,25 @@ module Energy =
 
             let! resp = url |> EleringPriceRange.AsyncLoad
 
-            let points =
+            let points : EnergyPricePoint array =
                 resp.Data.Ee
                 |> Array.map (fun point ->
-                    let time =
-                        let utc =
-                            DateTimeOffset.FromUnixTimeSeconds(point.Timestamp)
-                                .UtcDateTime
-                        let tz = TimeZoneInfo.FindSystemTimeZoneById("Europe/Tallinn")
-                        let estonianTime = TimeZoneInfo.ConvertTimeFromUtc(utc, tz)
-                        estonianTime.ToString("O")
+                    let utc =
+                        DateTimeOffset.FromUnixTimeSeconds(point.Timestamp)
+                            .UtcDateTime
+                    let tz = TimeZoneInfo.FindSystemTimeZoneById("Europe/Tallinn")
+                    let estonianTime = TimeZoneInfo.ConvertTimeFromUtc(utc, tz)
 
-                    {
-                        Time = time
-                        PriceEurPerMWh = float point.Price
-                        Area = "EE"
-                    })
+                    let timeIso     = estonianTime.ToString("O")
+                    let displayDate = estonianTime.ToString("yyyy-MM-dd")
+
+                    { Time           = timeIso
+                      DisplayDate    = displayDate
+                      PriceEurPerMWh = float point.Price
+                      Area           = "EE" })
 
             return points
+
         with ex ->
             printfn "Failed to fetch energy price range data: %O" ex
             return [||]
@@ -103,13 +116,12 @@ module Energy =
     let getSystemLatest () = async {
 
         let mapPoint (p: EleringSystemLatest.Datum) : SystemStatusPoint =
-            let time =
-                let utc =
-                    DateTimeOffset.FromUnixTimeSeconds(p.Timestamp)
-                        .UtcDateTime
-                let tz = TimeZoneInfo.FindSystemTimeZoneById("Europe/Tallinn")
-                let estonianTime = TimeZoneInfo.ConvertTimeFromUtc(utc, tz)
-                estonianTime.ToString("O")
+            let utc =
+                DateTimeOffset.FromUnixTimeSeconds(p.Timestamp)
+                    .UtcDateTime
+            let tz = TimeZoneInfo.FindSystemTimeZoneById("Europe/Tallinn")
+            let estonianTime = TimeZoneInfo.ConvertTimeFromUtc(utc, tz)
+            let timeIso = estonianTime.ToString("O")
 
             let jsonNumberToFloatOpt (doc: FSharp.Data.Runtime.BaseTypes.IJsonDocument) =
                 match doc.JsonValue with
@@ -120,18 +132,15 @@ module Energy =
             let lossesOpt = jsonNumberToFloatOpt p.Losses
             let solarOpt  = jsonNumberToFloatOpt p.SolarEnergyProduction
 
-            {
-                Time = time
-                Production = float p.Production
-                Consumption = float p.Consumption
-
-                Losses = lossesOpt
-                Frequency = Some (float p.Frequency)
-                SystemBalance = Some (float p.SystemBalance)
-                AcBalance = Some (float p.AcBalance)
-                ProductionRenewable = Some (float p.ProductionRenewable)
-                SolarEnergyProduction = solarOpt
-            }
+            { Time = timeIso
+              Production = float p.Production
+              Consumption = float p.Consumption
+              Losses = lossesOpt
+              Frequency = Some (float p.Frequency)
+              SystemBalance = Some (float p.SystemBalance)
+              AcBalance = Some (float p.AcBalance)
+              ProductionRenewable = Some (float p.ProductionRenewable)
+              SolarEnergyProduction = solarOpt }
 
         try
             let! resp =
@@ -149,43 +158,83 @@ module Energy =
     }
 
 
+// ======================= Weather =======================
+
 [<AutoOpen>]
 module Weather =
 
-    open System
     open FSharp.Data
-    open Shared
 
     [<Literal>]
-    let SampleModelForecast = """
+    let SampleMobileForecast = """
 {
-  "entries": [
-    {
-      "location_name": "Harku",
-      "forecast_time": "2025-12-07T02:00:00+02:00",
-      "meteorologist_forecast": 2.0
-    }
-  ]
+  "entries": {
+    "entry": [
+      {
+        "LaiusMinut":"58",
+        "Time":"2025-12-06T18:00:00.000+02:00",
+        "paring":"999",
+        "wl1ha":null,
+        "tuulekylm":"0,8",
+        "rhins":"95",
+        "kuumaindeks":"-0,0",
+        "ID":"54",
+        "nahtusEng":"light rain",
+        "tains_aeg":"2025-12-06T16:00:14.000+02:00",
+        "Jaam":"Kuusiku",
+        "LaiusSekund":"23.43",
+        "wl1ha_bk77":null,
+        "uv1ma":null,
+        "ws1hx":"6.8",
+        "pr1hs":"0,6",
+        "LaiusKraad":"58",
+        "wd10ma":"156.000",
+        "nahtusRus":"\u0441\u043b\u0430\u0431\u044b\u0439 \u0434\u043e\u0436\u0434\u044c",
+        "county_ehak":"71",
+        "PikkusMinut":"44",
+        "wt1ha":null,
+        "ametliknimi":"Kuusiku MJ",
+        "tains":"3.9",
+        "nahtusEst":"n\u00f5rk vihm",
+        "ws10ma":"3.7",
+        "ws10ma_aeg":"2025-12-06T16:00:14.000+02:00",
+        "PikkusKraad":"24",
+        "vis1ma":"20000",
+        "qffins":"1017,0",
+        "PikkusSekund":"2.2",
+        "pr1hs_aeg":"2025-12-06T16:00:14.000+02:00",
+        "sunrise":"2025-12-06T07:00:52Z",
+        "sunset":"2025-12-06T13:23:32Z",
+        "sunrise_eet":"2025-12-06T09:00:52.000+02:00",
+        "sunset_eet":"2025-12-06T15:23:32.000+02:00",
+        "location": {
+          "long_address":"Harju maakond, Tallinn, P\u00f5hja-Tallinna linnaosa",
+          "county":"Harju maakond",
+          "county_ehak":"37"
+        }
+      }
+    ]
+  }
 }
 """
 
-    type ModelForecast = JsonProvider<SampleModelForecast>
+    type MobileForecast = JsonProvider<SampleMobileForecast>
 
-    let private mapEntryToPoint (e: ModelForecast.Entry) : WeatherForecastPoint =
-        let timeStr = e.ForecastTime.ToString("O")
-        let v = float e.MeteorologistForecast
-        let tempOpt = if Double.IsNaN v then None else Some v
-        { Time = timeStr
-          Temperature = tempOpt }
+    let mapEntryToPoint (e: MobileForecast.Entry) : WeatherForecastPoint =
+        let iso      = e.Time.ToString("O")
+        let display  = iso.Substring(0, 10)
 
-    let private mapRoot (resp: ModelForecast.Root) : WeatherForecastPoint array =
-        resp.Entries
-        |> Array.filter (fun e -> e.LocationName = "Harku")
-        |> Array.map mapEntryToPoint
+        { Time        = iso
+          DisplayDate = display
+          Temperature = Some (float e.Tains) }
 
     let getWeatherForecastTallinn () = async {
         let url =
-            "https://publicapi.envir.ee/v1/forecasts/modelForecastByLocation?latitude=24&longitude=59"
+            "https://ilmmicroservice.envir.ee/api/forecasts/mobileLocationForecast?latitude=59.442321&longitude=24.721255&stationId=54"
+
+        let mapRoot (root: MobileForecast.Root) : WeatherForecastPoint array =
+            root.Entries.Entry
+            |> Array.map mapEntryToPoint
 
         try
             let! jsonStr =
@@ -195,14 +244,12 @@ module Weather =
                     headers = [ "accept", "application/json" ]
                 )
 
-            let resp = ModelForecast.Parse jsonStr
+            let resp = MobileForecast.Parse jsonStr
             return mapRoot resp
 
         with ex ->
-            // important pour voir la vraie cause dans la console
-            printfn "Weather API error: %s" ex.Message
+            printfn "Weather API error (mobileLocationForecast): %s" ex.Message
 
-            // fallback sur l’échantillon
-            let resp = ModelForecast.Parse SampleModelForecast
+            let resp = MobileForecast.Parse SampleMobileForecast
             return mapRoot resp
     }
