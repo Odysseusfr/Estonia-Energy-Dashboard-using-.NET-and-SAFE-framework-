@@ -6,10 +6,6 @@ open Shared
 
 [<AutoOpen>]
 module Energy =
-    open System
-    open FSharp.Data
-    open Shared
-
     [<Literal>]
     let SampleCurrent =
         """{"success":true,"data":[{"timestamp":1764940500,"price":154.8600}]}"""
@@ -150,4 +146,63 @@ module Energy =
             let parsed = EleringSystemLatest.Parse SampleSystemLatest
             let point = parsed.Data |> Seq.head
             return mapPoint point
+    }
+
+
+[<AutoOpen>]
+module Weather =
+
+    open System
+    open FSharp.Data
+    open Shared
+
+    [<Literal>]
+    let SampleModelForecast = """
+{
+  "entries": [
+    {
+      "location_name": "Harku",
+      "forecast_time": "2025-12-07T02:00:00+02:00",
+      "meteorologist_forecast": 2.0
+    }
+  ]
+}
+"""
+
+    type ModelForecast = JsonProvider<SampleModelForecast>
+
+    let private mapEntryToPoint (e: ModelForecast.Entry) : WeatherForecastPoint =
+        let timeStr = e.ForecastTime.ToString("O")
+        let v = float e.MeteorologistForecast
+        let tempOpt = if Double.IsNaN v then None else Some v
+        { Time = timeStr
+          Temperature = tempOpt }
+
+    let private mapRoot (resp: ModelForecast.Root) : WeatherForecastPoint array =
+        resp.Entries
+        |> Array.filter (fun e -> e.LocationName = "Harku")
+        |> Array.map mapEntryToPoint
+
+    let getWeatherForecastTallinn () = async {
+        let url =
+            "https://publicapi.envir.ee/v1/forecasts/modelForecastByLocation?latitude=24&longitude=59"
+
+        try
+            let! jsonStr =
+                Http.AsyncRequestString(
+                    url,
+                    httpMethod = "GET",
+                    headers = [ "accept", "application/json" ]
+                )
+
+            let resp = ModelForecast.Parse jsonStr
+            return mapRoot resp
+
+        with ex ->
+            // important pour voir la vraie cause dans la console
+            printfn "Weather API error: %s" ex.Message
+
+            // fallback sur l’échantillon
+            let resp = ModelForecast.Parse SampleModelForecast
+            return mapRoot resp
     }

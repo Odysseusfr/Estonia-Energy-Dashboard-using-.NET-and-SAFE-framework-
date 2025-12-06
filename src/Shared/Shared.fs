@@ -20,9 +20,14 @@ type SystemStatusPoint = {
     SolarEnergyProduction: float option
 }
 
+type WeatherForecastPoint = {
+    Time: string
+    Temperature: float option
+}
 
 type IDojoApi = {
-    GetEnergy: unit -> EnergyPricePoint Async
-    GetEnergyRange: string -> string -> EnergyPricePoint array Async
-    GetSystemLatest: unit -> SystemStatusPoint Async
+    GetEnergy: unit -> Async<EnergyPricePoint>
+    GetEnergyRange: string -> string -> Async<EnergyPricePoint array>
+    GetSystemLatest: unit -> Async<SystemStatusPoint>
+    GetTallinnWeatherForecast: unit -> Async<WeatherForecastPoint array>
 }

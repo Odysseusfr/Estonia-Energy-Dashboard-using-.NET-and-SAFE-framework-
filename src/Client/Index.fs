@@ -6,6 +6,7 @@ open Feliz.Bulma
 open Feliz.Recharts
 open Fable.Remoting.Client
 open Shared
+open System
 
 // ----------------- State -----------------
 
@@ -22,6 +23,7 @@ type Model = {
     PriceSeries: EnergyPricePoint array option
     Error: string option
     SystemStatus: SystemStatusPoint option
+    WeatherForecast: WeatherForecastPoint array option   // <--- NEW
 }
 
 type Msg =
@@ -33,6 +35,8 @@ type Msg =
     | GotPriceRange of EnergyPricePoint array
     | LoadSystemStatus
     | GotSystemStatus of SystemStatusPoint
+    | LoadWeatherForecast                          // <--- NEW
+    | GotWeatherForecast of WeatherForecastPoint array // <--- NEW
     | ErrorMsg of string
 
 let today = System.DateTime.Today
@@ -53,12 +57,14 @@ let init () =
         PriceSeries = None
         Error = None
         SystemStatus = None
+        WeatherForecast = None
     }
 
     model,
     Cmd.batch [
         Cmd.ofMsg LoadCurrentPrice
         Cmd.ofMsg LoadSystemStatus
+        Cmd.ofMsg LoadWeatherForecast   // <--- NEW
     ]
 
 // ----------------- Helpers -----------------
@@ -94,7 +100,10 @@ let loadSystemStatus () = async {
     let! s = dojoApi.GetSystemLatest ()
     return s
 }
-
+let loadWeatherForecast () = async {
+    let! f = dojoApi.GetTallinnWeatherForecast ()
+    return f
+}
 // ----------------- Update -----------------
 
 let update msg model =
@@ -143,6 +152,18 @@ let update msg model =
         { model with
             SystemStatus = Some status
             ServerState = Idle },
+        Cmd.none
+
+    | LoadWeatherForecast ->
+        { model with ServerState = Loading; Error = None },
+        Cmd.OfAsync.either
+            loadWeatherForecast
+            ()
+            GotWeatherForecast
+            (fun ex -> ErrorMsg ex.Message)
+
+    | GotWeatherForecast forecast ->
+        { model with WeatherForecast = Some forecast; ServerState = Idle; Error = None },
         Cmd.none
 
     | ErrorMsg msg ->
@@ -225,8 +246,35 @@ module ViewParts =
                 )
             ]
         ]
+    let weatherForecastWidget (series: WeatherForecastPoint array) =
+        widget "Weather forecast (Tallinn – temperature)" [
+            Recharts.lineChart [
+                lineChart.width 1100
+                lineChart.height 300
+                lineChart.data series
+                lineChart.margin (10, 10, 10, 10)
+                lineChart.children [
+                    Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
 
+                    Recharts.xAxis [
+                        xAxis.dataKey (fun (p: WeatherForecastPoint) -> p.Time)
+                    ]
 
+                    Recharts.yAxis []
+
+                    Recharts.tooltip []
+
+                    Recharts.line [
+                        line.isAnimationActive true
+                        line.monotone
+                        // on passe de float option -> float (NaN si None)
+                        line.dataKey (fun (p: WeatherForecastPoint) ->
+                            p.Temperature |> Option.defaultValue Double.NaN
+                        )
+                    ]
+                ]
+            ]
+        ]
     let systemStatusWidget (s: SystemStatusPoint) =
         widget "System status (Estonia – latest reading)" [
             Bulma.table [
@@ -422,7 +470,22 @@ let view (model: Model) dispatch =
                 ]
             ]
 
-            // Section 2 : historical prices
+            // Section 3 : Weather forecast
+
+            Bulma.section [
+                Bulma.container [
+                    Bulma.box [
+                        Bulma.title [ prop.text "Weather forecast (Tallinn)" ]
+                        match model.WeatherForecast with
+                        | Some f when f.Length > 0 ->
+                            weatherForecastWidget f
+                        | _ ->
+                            Html.p "No weather forecast data yet."
+                    ]
+                ]
+            ]
+
+            // Section 3 : historical prices
             Bulma.section [
                 Bulma.container [
                     prop.style [ style.marginTop -60 ]

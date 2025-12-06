@@ -16,8 +16,15 @@ let getEnergyRange (startIso: string) (endIso: string) = async {
 
 let getSystemLatest () = Energy.getSystemLatest ()
 
-let dojoApi : IDojoApi = {
-    GetEnergy = getEnergy
-    GetEnergyRange = getEnergyRange
-    GetSystemLatest = getSystemLatest
+let getWeatherForecastTallinn () = async {
+    let! forecast = Weather.getWeatherForecastTallinn ()
+    return forecast
 }
+
+let dojoApi : IDojoApi =
+    {
+        GetEnergy = getEnergy
+        GetEnergyRange = getEnergyRange
+        GetSystemLatest = getSystemLatest
+        GetTallinnWeatherForecast = getWeatherForecastTallinn
+    }
