@@ -23,7 +23,7 @@ type Model = {
     PriceSeries: EnergyPricePoint array option
     Error: string option
     SystemStatus: SystemStatusPoint option
-    WeatherForecast: WeatherForecastPoint array option
+    WeatherHistory: WeatherForecastPoint array option
     CorrelatedSeries: CorrelatedPoint array option
 }
 
@@ -36,14 +36,15 @@ type Msg =
     | GotPriceRange of EnergyPricePoint array
     | LoadSystemStatus
     | GotSystemStatus of SystemStatusPoint
-    | LoadWeatherForecast
-    | GotWeatherForecast of WeatherForecastPoint array
+    | LoadWeatherHistory
+    | GotWeatherHistory of WeatherForecastPoint array
     | ErrorMsg of string
 
 let today = System.DateTime.Today
+let oneYearAgo = today.AddYears(-1)
+let defaultStart = oneYearAgo.AddDays(1.0).ToString("yyyy-MM-dd")
+let defaultEnd   = today.ToString("yyyy-MM-dd")
 
-let defaultStart = today.ToString("yyyy-MM-dd")
-let defaultEnd   = today.AddDays(1.0).ToString("yyyy-MM-dd")
 
 let dojoApi =
     Remoting.createApi ()
@@ -59,15 +60,13 @@ let init () =
         PriceSeries      = None
         Error            = None
         SystemStatus     = None
-        WeatherForecast  = None
+        WeatherHistory   = None
         CorrelatedSeries = None
     }
-
     model,
     Cmd.batch [
         Cmd.ofMsg LoadCurrentPrice
         Cmd.ofMsg LoadSystemStatus
-        Cmd.ofMsg LoadWeatherForecast
     ]
 
 // ----------------- Helpers -----------------
@@ -104,9 +103,10 @@ let loadSystemStatus () = async {
     return s
 }
 
-let loadWeatherForecast () = async {
-    let! f = dojoApi.GetTallinnWeatherForecast ()
-    return f
+let loadWeatherHistory (startDateStr: string, endDateStr: string) = async {
+    let startIso, endIso = toIsoStartEnd startDateStr endDateStr
+    let! hist = dojoApi.GetTallinnWeatherHistory startIso endIso
+    return hist
 }
 
 let private hourKey (iso: string) =
@@ -161,9 +161,26 @@ let private buildCorrelatedSeries
         })
 
 let private recomputeCorrelation (model: Model) : CorrelatedPoint array option =
-    match model.PriceSeries, model.WeatherForecast with
+    match model.PriceSeries, model.WeatherHistory with
     | Some prices, Some weather when prices.Length > 0 && weather.Length > 0 ->
-        buildCorrelatedSeries prices weather |> Some
+        let filterByRange (series: 'a array) (getTime: 'a -> string) =
+            let startDate, endDate =
+                let s = DateTime.Parse(model.PriceStartDate).Date
+                let e = DateTime.Parse(model.PriceEndDate).Date.AddDays(1.0).AddSeconds(-1.0)
+                s, e
+            series
+            |> Array.filter (fun p ->
+                match DateTime.TryParse(getTime p) with
+                | true, dt -> dt >= startDate && dt <= endDate
+                | _ -> false)
+
+        let pricesFiltered  = filterByRange prices  (fun p -> p.Time)
+        let weatherFiltered = filterByRange weather (fun w -> w.Time)
+
+        if pricesFiltered.Length > 0 && weatherFiltered.Length > 0 then
+            buildCorrelatedSeries pricesFiltered weatherFiltered |> Some
+        else
+            None
     | _ -> None
 
 // ----------------- Update -----------------
@@ -192,12 +209,31 @@ let update msg model =
         { model with PriceEndDate = s }, Cmd.none
 
     | LoadPriceRange ->
-        { model with ServerState = Loading; Error = None },
-        Cmd.OfAsync.either
-            loadPriceRange
-            (model.PriceStartDate, model.PriceEndDate)
-            GotPriceRange
-            (fun ex -> ErrorMsg ex.Message)
+            let startDate = DateTime.Parse(model.PriceStartDate).Date
+            let endDate   = DateTime.Parse(model.PriceEndDate).Date
+
+            let span = endDate - startDate
+
+            if span.TotalDays > 365.0 then
+                { model with
+                    ServerState = ServerError "Maximum period is 1 year."
+                    Error = Some "Maximum period is 1 year. Please choose a shorter date range." },
+                Cmd.none
+            else
+                { model with ServerState = Loading; Error = None },
+                Cmd.batch [
+                    Cmd.OfAsync.either
+                        loadPriceRange
+                        (model.PriceStartDate, model.PriceEndDate)
+                        GotPriceRange
+                        (fun ex -> ErrorMsg ex.Message)
+
+                    Cmd.OfAsync.either
+                        loadWeatherHistory
+                        (model.PriceStartDate, model.PriceEndDate)
+                        GotWeatherHistory
+                        (fun ex -> ErrorMsg ex.Message)
+                ]
 
     | GotPriceRange series ->
         if isNull (box series) || series.Length = 0 then
@@ -229,18 +265,18 @@ let update msg model =
             ServerState = Idle },
         Cmd.none
 
-    | LoadWeatherForecast ->
+    | LoadWeatherHistory ->
         { model with ServerState = Loading; Error = None },
         Cmd.OfAsync.either
-            loadWeatherForecast
-            ()
-            GotWeatherForecast
+            loadWeatherHistory
+            (model.PriceStartDate, model.PriceEndDate)
+            GotWeatherHistory
             (fun ex -> ErrorMsg ex.Message)
 
-    | GotWeatherForecast forecast ->
+    | GotWeatherHistory history ->
         let newModel =
             { model with
-                WeatherForecast = Some forecast
+                WeatherHistory = Some history
                 ServerState = Idle
                 Error = None }
         let correlated = recomputeCorrelation newModel
@@ -257,15 +293,11 @@ let update msg model =
 [<AutoOpen>]
 module ViewParts =
 
-    // Type dédié au graphe de corrélatio
     type CorrChartPoint =
         { Time        : string
           Price       : float option
           Temperature : float option }
 
-// dans ViewParts, en haut
-    // Garde uniquement les points dont le Time >= maintenant (UTC).
-    // Si tout disparaît, on renvoie la série originale.
     let private filterFromNow (getTime: 'a -> string) (series: 'a array) : 'a array =
         let now = DateTime.UtcNow
         let tmp =
@@ -276,7 +308,6 @@ module ViewParts =
                 | _ -> false)
 
         if tmp.Length > 0 then tmp else series
-
 
     let widget (title: string) (content: ReactElement list) =
         Bulma.box [
@@ -298,7 +329,7 @@ module ViewParts =
             ]
         ]
 
-    // --- KPI cards pour la vue d'ensemble ---
+    // --- KPI cards ---
 
     let private kpiTile (title:string) (value:string) (unitText:string) (bg:string) =
         Bulma.box [
@@ -407,12 +438,16 @@ module ViewParts =
             | None   -> "-", "MW solar"
 
         let tempValue, tempUnit =
-            match model.WeatherForecast with
+            match model.WeatherHistory with
             | Some series when series.Length > 0 ->
-                match series.[0].Temperature with
-                | Some t -> sprintf "%.1f" t, "°C (next)"
-                | None   -> "-", "°C (next)"
-            | _ -> "-", "°C (next)"
+                let last =
+                    series
+                    |> Array.sortBy (fun p -> p.Time)
+                    |> Array.last
+                match last.Temperature with
+                | Some t -> sprintf "%.1f" t, "°C (historical last)"
+                | None   -> "-", "°C (historical last)"
+            | _ -> "-", "°C (historical last)"
 
         Bulma.columns [
             Bulma.column [
@@ -441,7 +476,6 @@ module ViewParts =
             ]
         ]
 
-
     let energyWidget (energy: EnergyPricePoint) =
         widget "Current electricity price (Estonia)" [
             Bulma.table [
@@ -467,10 +501,8 @@ module ViewParts =
         ]
 
     let energyHistoryWidget (series: EnergyPricePoint array) =
-        // On enlève les points dans le passé et on trie par temps
         let filtered =
             series
-            |> filterFromNow (fun p -> p.Time)
             |> Array.sortBy (fun p -> p.Time)
 
         widget "Evolution of prices over time" [
@@ -483,7 +515,6 @@ module ViewParts =
                         lineChart.children [
                             Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
 
-                            // L’axe X commence au premier point >= maintenant
                             Recharts.xAxis [
                                 xAxis.dataKey (fun (p: EnergyPricePoint) -> p.Time)
                                 xAxis.tickCount 8
@@ -506,70 +537,107 @@ module ViewParts =
             ]
         ]
 
-
     let priceWeatherCorrelationWidget (series: CorrelatedPoint array) =
-            // On filtre les points dans le passé puis on trie
-            let filteredRaw =
-                series
-                |> filterFromNow (fun p -> p.Time)
-                |> Array.sortBy (fun p -> p.Time)
+        let filteredRaw =
+            series
+            |> Array.sortBy (fun p -> p.Time)
 
-            let chartData : CorrChartPoint array =
-                filteredRaw
-                |> Array.map (fun p ->
-                    { Time        = p.Time
-                      Price       = p.Price
-                      Temperature = p.Temperature })
 
-            widget "Price vs temperature (Tallinn – forecast)" [
-                Recharts.responsiveContainer [
-                    responsiveContainer.height 350
-                    responsiveContainer.chart (
-                        Recharts.lineChart [
-                            lineChart.data chartData
-                            lineChart.margin (10, 10, 10, 10)
-                            lineChart.children [
-                                Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
+        let chartData : CorrChartPoint array =
+            filteredRaw
+            |> Array.map (fun p ->
+                { Time        = p.Time
+                  Price       = p.Price
+                  Temperature = p.Temperature })
 
-                                Recharts.xAxis [
-                                    xAxis.dataKey (fun (p: CorrChartPoint) -> p.Time)
-                                ]
+        widget "Price vs temperature (Tallinn)" [
+            Recharts.responsiveContainer [
+                responsiveContainer.height 350
+                responsiveContainer.chart (
+                    Recharts.lineChart [
+                        lineChart.data chartData
+                        lineChart.margin (10, 10, 10, 10)
+                        lineChart.children [
+                            Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
 
-                                Recharts.yAxis [
-                                    yAxis.yAxisId "left"
-                                ]
+                            Recharts.xAxis [
+                                xAxis.dataKey (fun (p: CorrChartPoint) -> p.Time)
+                            ]
 
-                                Recharts.yAxis [
-                                    yAxis.yAxisId "right"
-                                    yAxis.orientation.right
-                                ]
+                            Recharts.yAxis [
+                                yAxis.yAxisId "left"
+                            ]
 
-                                Recharts.tooltip []
-                                Recharts.legend []
+                            Recharts.yAxis [
+                                yAxis.yAxisId "right"
+                                yAxis.orientation.right
+                            ]
 
-                                Recharts.line [
-                                    line.yAxisId "left"
-                                    line.monotone
-                                    line.name "Price (€/MWh)"
-                                    line.dataKey (fun (p: CorrChartPoint) ->
-                                        p.Price |> Option.defaultValue Double.NaN
-                                    )
-                                ]
+                            Recharts.tooltip []
+                            Recharts.legend []
 
-                                Recharts.line [
-                                    line.yAxisId "right"
-                                    line.monotone
-                                    line.name "Temperature (°C)"
-                                    line.dataKey (fun (p: CorrChartPoint) ->
-                                        p.Temperature |> Option.defaultValue Double.NaN
-                                    )
-                                ]
+                            Recharts.line [
+                                line.yAxisId "left"
+                                line.monotone
+                                line.name "Price (€/MWh)"
+                                line.dataKey (fun (p: CorrChartPoint) ->
+                                    p.Price |> Option.defaultValue Double.NaN)
+                            ]
+
+                            Recharts.line [
+                                line.yAxisId "right"
+                                line.monotone
+                                line.name "Temperature (°C)"
+                                line.dataKey (fun (p: CorrChartPoint) ->
+                                    p.Temperature |> Option.defaultValue Double.NaN)
                             ]
                         ]
-                    )
-                ]
+                    ]
+                )
             ]
+        ]
 
+    let temperatureHistoryWidget (series: WeatherForecastPoint array) =
+        let filtered =
+            series
+            |> Array.sortBy (fun p -> p.Time)
+
+        widget "Temperature in Tallinn over time" [
+            Recharts.responsiveContainer [
+                responsiveContainer.height 350
+                responsiveContainer.chart (
+                    Recharts.lineChart [
+                        lineChart.data filtered
+                        lineChart.margin (10, 10, 10, 10)
+                        lineChart.children [
+                            Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
+
+                            Recharts.xAxis [
+                                xAxis.dataKey (fun (p: WeatherForecastPoint) -> p.Time)
+                                xAxis.tickCount 8
+                            ]
+
+                            Recharts.yAxis [
+                                yAxis.dataKey (fun (p: WeatherForecastPoint) ->
+                                    p.Temperature |> Option.defaultValue System.Double.NaN)
+                            ]
+
+                            Recharts.tooltip []
+
+                            Recharts.line [
+                                line.isAnimationActive true
+                                line.monotone
+                                line.dataKey (fun (p: WeatherForecastPoint) ->
+                                    p.Temperature |> Option.defaultValue System.Double.NaN)
+                                line.name "Temperature (°C)"
+                            ]
+                        ]
+                    ]
+                )
+            ]
+        ]
+
+// ----------------- Layout -----------------
 
 let navbar =
     Bulma.navbar [
@@ -778,6 +846,36 @@ let view (model: Model) dispatch =
                     ]
                 ]
             ]
+            // Historical temperatures
+            Bulma.section [
+                prop.style [ style.marginTop -60 ]
+                prop.children [
+                    Bulma.box [
+                        prop.style [
+                            style.boxShadow(0, 8, "rgba(0, 20, 60, 0.12)")
+                            style.borderRadius 8
+                            style.backgroundColor "#FFFFFF"
+                        ]
+                        prop.children [
+                            Bulma.level [
+                                Bulma.levelLeft [
+                                    Bulma.levelItem [
+                                        Bulma.title [
+                                            prop.text "Over time evolution of temperature (Tallinn)"
+                                        ]
+                                    ]
+                                ]
+                            ]
+
+                            match model.WeatherHistory with
+                            | Some series when series.Length > 0 ->
+                                temperatureHistoryWidget series
+                            | _ ->
+                                Html.p "Choose a date range and click \"Load prices\" to load temperature history for the same period."
+                        ]
+                    ]
+                ]
+            ]
 
             // Correlation price / weather
             Bulma.section [
@@ -787,14 +885,13 @@ let view (model: Model) dispatch =
                     | Some series when series.Length > 0 ->
                         priceWeatherCorrelationWidget series
                     | _ ->
-                        Html.p "Load both price range and weather forecast to see the correlation."
+                        Html.p "Load both price range and weather data to see the correlation."
                 ]
             ]
 
-            // Error notification
             match model.Error with
             | Some err ->
-            Bulma.section [
+                Bulma.section [
                     Bulma.notification [
                         color.isDanger
                         prop.text err

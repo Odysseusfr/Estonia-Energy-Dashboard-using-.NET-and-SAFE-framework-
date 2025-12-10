@@ -3,6 +3,9 @@ module DataAccess
 open System
 open FSharp.Data
 open Shared
+open FSharp.Data
+open FSharp.Data.JsonExtensions
+open System.Globalization
 
 // ======================= Energy =======================
 
@@ -162,94 +165,148 @@ module Energy =
 
 [<AutoOpen>]
 module Weather =
-
+    open System
+    open System.Globalization
     open FSharp.Data
+    open Shared
 
+    // SAMPLE important :
+    // - ta1ha est une STRING avec virgule
+    // - les autres champs montrent la structure réelle de l'API
     [<Literal>]
-    let SampleMobileForecast = """
-{
-  "entries": {
-    "entry": [
-      {
-        "LaiusMinut":"58",
-        "Time":"2025-12-06T18:00:00.000+02:00",
-        "paring":"999",
-        "wl1ha":null,
-        "tuulekylm":"0,8",
-        "rhins":"95",
-        "kuumaindeks":"-0,0",
-        "ID":"54",
-        "nahtusEng":"light rain",
-        "tains_aeg":"2025-12-06T16:00:14.000+02:00",
-        "Jaam":"Kuusiku",
-        "LaiusSekund":"23.43",
-        "wl1ha_bk77":null,
-        "uv1ma":null,
-        "ws1hx":"6.8",
-        "pr1hs":"0,6",
-        "LaiusKraad":"58",
-        "wd10ma":"156.000",
-        "nahtusRus":"\u0441\u043b\u0430\u0431\u044b\u0439 \u0434\u043e\u0436\u0434\u044c",
-        "county_ehak":"71",
-        "PikkusMinut":"44",
-        "wt1ha":null,
-        "ametliknimi":"Kuusiku MJ",
-        "tains":"3.9",
-        "nahtusEst":"n\u00f5rk vihm",
-        "ws10ma":"3.7",
-        "ws10ma_aeg":"2025-12-06T16:00:14.000+02:00",
-        "PikkusKraad":"24",
-        "vis1ma":"20000",
-        "qffins":"1017,0",
-        "PikkusSekund":"2.2",
-        "pr1hs_aeg":"2025-12-06T16:00:14.000+02:00",
-        "sunrise":"2025-12-06T07:00:52Z",
-        "sunset":"2025-12-06T13:23:32Z",
-        "sunrise_eet":"2025-12-06T09:00:52.000+02:00",
-        "sunset_eet":"2025-12-06T15:23:32.000+02:00",
-        "location": {
-          "long_address":"Harju maakond, Tallinn, P\u00f5hja-Tallinna linnaosa",
-          "county":"Harju maakond",
-          "county_ehak":"37"
+    let SampleObservationHotIndex = """
+    {
+    "entries": {
+        "entry": [
+        {
+            "Jaam": "Tallinn-Harku",
+            "LaiusSekund": "53.24",
+            "rh1ha": "56.0",
+            "LaiusMinut": "23",
+            "shape": "POINT(24.602891666624284 59.398122222355134)",
+            "LaiusKraad": "59",
+            "PikkusMinut": "36",
+            "ws1ha": "3,6",
+            "ta1ha": "6,9",
+            "kuumaindeks": "2,2",
+            "ID": "49",
+            "ta1hx": "7,4",
+            "PikkusKraad": "24",
+            "PikkusSekund": "10.41"
+        },
+        {
+            "Jaam": "Tallinn-Harku",
+            "ID": "49"
         }
-      }
-    ]
-  }
-}
-"""
+        ]
+    }
+    }
+    """
 
-    type MobileForecast = JsonProvider<SampleMobileForecast>
+    // IMPORTANT : pas de Culture, et InferTypesFromValues = false
+    // => Ta1ha : string option
+    type ObservationHotIndex =
+        JsonProvider<SampleObservationHotIndex, InferTypesFromValues = false>
 
-    let mapEntryToPoint (e: MobileForecast.Entry) : WeatherForecastPoint =
-        let iso      = e.Time.ToString("O")
-        let display  = iso.Substring(0, 10)
+    let private tallinnHistoryStationName = "Tallinn-Harku"
 
-        { Time        = iso
-          DisplayDate = display
-          Temperature = Some (float e.Tains) }
+    let private mapObservationToPoint
+        (date: DateTime)
+        (hour: int)
+        (e: ObservationHotIndex.Entry)
+        : WeatherForecastPoint =
 
-    let getWeatherForecastTallinn () = async {
-        let url =
-            "https://ilmmicroservice.envir.ee/api/forecasts/mobileLocationForecast?latitude=59.442321&longitude=24.721255&stationId=54"
+        let dt =
+            DateTime(
+                date.Year, date.Month, date.Day,
+                hour, 0, 0,
+                DateTimeKind.Utc
+            )
 
-        let mapRoot (root: MobileForecast.Root) : WeatherForecastPoint array =
-            root.Entries.Entry
-            |> Array.map mapEntryToPoint
+        let iso     = dt.ToString("O")
+        let display = iso.Substring(0, 10)
 
-        try
-            let! jsonStr =
-                Http.AsyncRequestString(
-                    url,
-                    httpMethod = "GET",
-                    headers = [ "accept", "application/json" ]
-                )
+        let tempOpt : float option =
+            e.Ta1ha
+            |> Option.bind (fun s ->
+                let s = s.Trim()
+                if String.IsNullOrWhiteSpace s then None
+                else
+                    let normalized = s.Replace(",", ".")
+                    match Double.TryParse(
+                            normalized,
+                            NumberStyles.Float,
+                            CultureInfo.InvariantCulture) with
+                    | true, v -> Some v
+                    | _       -> None)
 
-            let resp = MobileForecast.Parse jsonStr
-            return mapRoot resp
+        {
+            Time        = iso
+            DisplayDate = display
+            Temperature = tempOpt
+        }
 
-        with ex ->
-            printfn "Weather API error (mobileLocationForecast): %s" ex.Message
+    let getWeatherHistoryTallinn (startIso: string) (endIso: string) = async {
 
-            let resp = MobileForecast.Parse SampleMobileForecast
-            return mapRoot resp
+        let startDate =
+            DateTime.Parse(startIso, null, DateTimeStyles.RoundtripKind).Date
+
+        let endDate =
+            DateTime.Parse(endIso, null, DateTimeStyles.RoundtripKind).Date
+
+        let rec loop (d: DateTime) acc =
+            if d > endDate then List.rev acc
+            else loop (d.AddDays(1.0)) (d :: acc)
+
+        let days = loop startDate []
+
+        let requests =
+            [ for d in days do
+                for hour in 0 .. 23 do
+                    yield d, hour ]
+
+        let! results =
+            requests
+            |> List.map (fun (d, hour) -> async {
+                let dateStr = d.ToString("yyyy-MM-dd")
+                let hourStr = hour.ToString("00")
+
+                let url =
+                    sprintf
+                        "https://publicapi.envir.ee/v1/temperature/observationHotIndex?date=%s&hour=%s"
+                        dateStr hourStr
+
+                try
+                    let! jsonStr =
+                        Http.AsyncRequestString(
+                            url,
+                            httpMethod = "GET",
+                            headers = [ "accept", "application/json" ]
+                        )
+
+                    let resp = ObservationHotIndex.Parse jsonStr
+
+                    let maybeTallinn =
+                        resp.Entries.Entry
+                        |> Array.tryFind (fun e -> e.Jaam = tallinnHistoryStationName)
+
+                    match maybeTallinn with
+                    | Some entry ->
+                        let point = mapObservationToPoint d hour entry
+                        match point.Temperature with
+                        | Some _ -> return Some point
+                        | None   -> return None
+                    | None ->
+                        return None
+
+                with ex ->
+                    printfn "Weather history API error (%s %s): %s" dateStr hourStr ex.Message
+                    return None
+            })
+            |> Async.Parallel
+
+        return
+            results
+            |> Array.choose id
+            |> Array.sortBy (fun p -> p.Time)
     }

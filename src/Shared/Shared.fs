@@ -38,5 +38,5 @@ type IDojoApi = {
     GetEnergy: unit -> Async<EnergyPricePoint>
     GetEnergyRange: string -> string -> Async<EnergyPricePoint array>
     GetSystemLatest: unit -> Async<SystemStatusPoint>
-    GetTallinnWeatherForecast: unit -> Async<WeatherForecastPoint array>
+    GetTallinnWeatherHistory: string -> string -> Async<WeatherForecastPoint array>
 }
