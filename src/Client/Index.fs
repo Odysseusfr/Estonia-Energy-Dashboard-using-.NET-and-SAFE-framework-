@@ -45,7 +45,6 @@ let oneYearAgo = today.AddYears(-1)
 let defaultStart = oneYearAgo.AddDays(1.0).ToString("yyyy-MM-dd")
 let defaultEnd   = today.ToString("yyyy-MM-dd")
 
-
 let dojoApi =
     Remoting.createApi ()
     |> Remoting.withRouteBuilder Route.builder
@@ -209,31 +208,31 @@ let update msg model =
         { model with PriceEndDate = s }, Cmd.none
 
     | LoadPriceRange ->
-            let startDate = DateTime.Parse(model.PriceStartDate).Date
-            let endDate   = DateTime.Parse(model.PriceEndDate).Date
+        let startDate = DateTime.Parse(model.PriceStartDate).Date
+        let endDate   = DateTime.Parse(model.PriceEndDate).Date
 
-            let span = endDate - startDate
+        let span = endDate - startDate
 
-            if span.TotalDays > 365.0 then
-                { model with
-                    ServerState = ServerError "Maximum period is 1 year."
-                    Error = Some "Maximum period is 1 year. Please choose a shorter date range." },
-                Cmd.none
-            else
-                { model with ServerState = Loading; Error = None },
-                Cmd.batch [
-                    Cmd.OfAsync.either
-                        loadPriceRange
-                        (model.PriceStartDate, model.PriceEndDate)
-                        GotPriceRange
-                        (fun ex -> ErrorMsg ex.Message)
+        if span.TotalDays > 365.0 then
+            { model with
+                ServerState = ServerError "Maximum period is 1 year."
+                Error = Some "Maximum period is 1 year. Please choose a shorter date range." },
+            Cmd.none
+        else
+            { model with ServerState = Loading; Error = None },
+            Cmd.batch [
+                Cmd.OfAsync.either
+                    loadPriceRange
+                    (model.PriceStartDate, model.PriceEndDate)
+                    GotPriceRange
+                    (fun ex -> ErrorMsg ex.Message)
 
-                    Cmd.OfAsync.either
-                        loadWeatherHistory
-                        (model.PriceStartDate, model.PriceEndDate)
-                        GotWeatherHistory
-                        (fun ex -> ErrorMsg ex.Message)
-                ]
+                Cmd.OfAsync.either
+                    loadWeatherHistory
+                    (model.PriceStartDate, model.PriceEndDate)
+                    GotWeatherHistory
+                    (fun ex -> ErrorMsg ex.Message)
+            ]
 
     | GotPriceRange series ->
         if isNull (box series) || series.Length = 0 then
@@ -295,37 +294,50 @@ module ViewParts =
 
     type CorrChartPoint =
         { Time        : string
+          DisplayDate : string
           Price       : float option
           Temperature : float option }
-
-    let private filterFromNow (getTime: 'a -> string) (series: 'a array) : 'a array =
-        let now = DateTime.UtcNow
-        let tmp =
-            series
-            |> Array.filter (fun p ->
-                match DateTime.TryParse(getTime p) with
-                | true, dt -> dt >= now
-                | _ -> false)
-
-        if tmp.Length > 0 then tmp else series
 
     let widget (title: string) (content: ReactElement list) =
         Bulma.box [
             prop.style [
-                style.boxShadow(0, 1, "rgba(0,0,0,0.06)")
-                style.border(2, borderStyle.dashed, "#d9e1ec")
-                style.borderRadius 10
-                style.backgroundColor "#ffffff"
+                // carte blanche, légèrement teintée
+                style.backgroundColor "#0b1120"
+                style.borderRadius 14
+                style.boxShadow(0, 18, 40, "rgba(15,23,42,0.45)")
+                style.border(1, borderStyle.solid, "#1f2937")
+                style.padding 20
             ]
             prop.children [
-                Bulma.subtitle [
+                // header coloré
+                Html.div [
                     prop.style [
-                        style.marginBottom 10
-                        style.fontSize (length.em 1.2)
+                        style.display.flex
+                        style.justifyContent.spaceBetween
+                        style.alignItems.center
+                        style.marginBottom 12
                     ]
-                    prop.text title
+                    prop.children [
+                        Bulma.subtitle [
+                            color.hasTextWhite
+                            prop.style [
+                                style.fontSize (length.em 1.2)
+                                style.marginBottom 0
+                            ]
+                            prop.text title
+                        ]
+                    ]
                 ]
-                yield! content
+                Html.hr [
+                    prop.style [
+                        style.borderTop(1, borderStyle.solid, "#1f2937")
+                        style.marginBottom 14
+                        style.marginTop 4
+                    ]
+                ]
+                Html.div [
+                    prop.children content
+                ]
             ]
         ]
 
@@ -334,12 +346,14 @@ module ViewParts =
     let private kpiTile (title:string) (value:string) (unitText:string) (bg:string) =
         Bulma.box [
             prop.style [
+                style.backgroundImage "linear-gradient(135deg, rgba(15,118,110,0.95), rgba(37,99,235,0.95))"
                 style.backgroundColor bg
-                style.color "#ffffff"
-                style.borderRadius 10
-                style.boxShadow(0, 4, "rgba(0,0,0,0.08)")
-                style.padding 15
-                style.height (length.px 120)
+                style.color "#e5e7eb"
+                style.borderRadius 18
+                style.boxShadow(0, 14, 30, "rgba(15,23,42,0.5)")
+                style.padding 18
+                style.height (length.px 130)
+                style.border(1, borderStyle.solid, "rgba(148,163,184,0.35)")
             ]
             prop.children [
                 Html.p [
@@ -347,12 +361,14 @@ module ViewParts =
                         style.fontSize (length.em 0.9)
                         style.opacity 0.9
                         style.marginBottom 4
+                        style.letterSpacing (length.em 0.08)
+                        style.textTransform.uppercase
                     ]
                     prop.text title
                 ]
                 Html.p [
                     prop.style [
-                        style.fontSize (length.em 1.8)
+                        style.fontSize (length.em 1.9)
                         style.fontWeight.bold
                         style.marginBottom 2
                     ]
@@ -396,25 +412,25 @@ module ViewParts =
             Bulma.column [
                 column.isOneQuarter
                 prop.children [
-                    kpiTile "Electricity price" priceValue priceUnit "#1e88e5"
+                    kpiTile "Electricity price" priceValue priceUnit "#6366f1"
                 ]
             ]
             Bulma.column [
                 column.isOneQuarter
                 prop.children [
-                    kpiTile "Production" prodValue "MW (Estonia)" "#43a047"
+                    kpiTile "Production" prodValue "MW (Estonia)" "#22c55e"
                 ]
             ]
             Bulma.column [
                 column.isOneQuarter
                 prop.children [
-                    kpiTile "Consumption" consValue "MW (Estonia)" "#fb8c00"
+                    kpiTile "Consumption" consValue "MW (Estonia)" "#f97316"
                 ]
             ]
             Bulma.column [
                 column.isOneQuarter
                 prop.children [
-                    kpiTile "Grid frequency" freqValue "Hz" "#8e24aa"
+                    kpiTile "Grid frequency" freqValue "Hz" "#ec4899"
                 ]
             ]
         ]
@@ -453,52 +469,86 @@ module ViewParts =
             Bulma.column [
                 column.isOneQuarter
                 prop.children [
-                    kpiTile "AC balance" acValue acUnit "#1565c0"
+                    kpiTile "AC balance" acValue acUnit "#0ea5e9"
                 ]
             ]
             Bulma.column [
                 column.isOneQuarter
                 prop.children [
-                    kpiTile "Renewable production" renewableValue renewableUnit "#2e7d32"
+                    kpiTile "Renewable production" renewableValue renewableUnit "#22c55e"
                 ]
             ]
             Bulma.column [
                 column.isOneQuarter
                 prop.children [
-                    kpiTile "Solar production" solarValue solarUnit "#f9a825"
+                    kpiTile "Solar production" solarValue solarUnit "#facc15"
                 ]
             ]
             Bulma.column [
                 column.isOneQuarter
                 prop.children [
-                    kpiTile "Tallinn temperature" tempValue tempUnit "#1976d2"
+                    kpiTile "Tallinn temperature" tempValue tempUnit "#f97316"
                 ]
             ]
         ]
 
     let energyWidget (energy: EnergyPricePoint) =
+        let cellStyle =
+            prop.style [
+                style.backgroundColor "#020617"
+                style.color "#e5e7eb"
+            ]
+
         widget "Current electricity price (Estonia)" [
             Bulma.table [
                 table.isFullWidth
-                table.isStriped
+                prop.style [
+                    style.backgroundColor "#020617"
+                    style.color "#e5e7eb"
+                    style.borderRadius 8
+                ]
                 prop.children [
                     Html.tbody [
+
                         Html.tr [
-                            Html.th "Area"
-                            Html.td energy.Area
+                            Html.th [
+                                cellStyle
+                                prop.text "Area"
+                            ]
+                            Html.td [
+                                cellStyle
+                                prop.text energy.Area
+                            ]
                         ]
+
                         Html.tr [
-                            Html.th "Time"
-                            Html.td (energy.Time.ToString())
+                            Html.th [
+                                cellStyle
+                                prop.text "Time"
+                            ]
+                            Html.td [
+                                cellStyle
+                                prop.text (energy.Time.ToString())
+                            ]
                         ]
+
                         Html.tr [
-                            Html.th "Price"
-                            Html.td (sprintf "%.2f €/MWh" energy.PriceEurPerMWh)
+                            Html.th [
+                                cellStyle
+                                prop.text "Price"
+                            ]
+                            Html.td [
+                                cellStyle
+                                prop.text (sprintf "%.2f €/MWh" energy.PriceEurPerMWh)
+                            ]
                         ]
                     ]
                 ]
             ]
         ]
+
+
+    // --- Graphs ---
 
     let energyHistoryWidget (series: EnergyPricePoint array) =
         let filtered =
@@ -507,17 +557,19 @@ module ViewParts =
 
         widget "Evolution of prices over time" [
             Recharts.responsiveContainer [
-                responsiveContainer.height 350
+                responsiveContainer.height 320
                 responsiveContainer.chart (
                     Recharts.lineChart [
                         lineChart.data filtered
-                        lineChart.margin (10, 10, 10, 10)
+                        lineChart.margin (20, 20, 10, 5)
                         lineChart.children [
-                            Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
+                            Recharts.cartesianGrid [
+                                cartesianGrid.stroke "#1f2937"
+                                cartesianGrid.strokeDasharray (3, 3)
+                            ]
 
                             Recharts.xAxis [
-                                xAxis.dataKey (fun (p: EnergyPricePoint) -> p.Time)
-                                xAxis.tickCount 8
+                                xAxis.dataKey (fun (p: EnergyPricePoint) -> p.DisplayDate)
                             ]
 
                             Recharts.yAxis [
@@ -527,9 +579,57 @@ module ViewParts =
                             Recharts.tooltip []
 
                             Recharts.line [
-                                line.isAnimationActive true
                                 line.monotone
+                                line.isAnimationActive false
+                                line.dot false
+                                line.strokeWidth 2
+                                line.stroke "#6366f1"
                                 line.dataKey (fun (p: EnergyPricePoint) -> p.PriceEurPerMWh)
+                            ]
+                        ]
+                    ]
+                )
+            ]
+        ]
+
+    let temperatureHistoryWidget (series: WeatherForecastPoint array) =
+        let filtered =
+            series
+            |> Array.sortBy (fun p -> p.Time)
+
+        widget "Temperature in Tallinn over time" [
+            Recharts.responsiveContainer [
+                responsiveContainer.height 320
+                responsiveContainer.chart (
+                    Recharts.lineChart [
+                        lineChart.data filtered
+                        lineChart.margin (20, 20, 10, 5)
+                        lineChart.children [
+                            Recharts.cartesianGrid [
+                                cartesianGrid.stroke "#1f2937"
+                                cartesianGrid.strokeDasharray (3, 3)
+                            ]
+
+                            Recharts.xAxis [
+                                xAxis.dataKey (fun (p: WeatherForecastPoint) -> p.DisplayDate)
+                            ]
+
+                            Recharts.yAxis [
+                                yAxis.dataKey (fun (p: WeatherForecastPoint) ->
+                                    p.Temperature |> Option.defaultValue System.Double.NaN)
+                            ]
+
+                            Recharts.tooltip []
+
+                            Recharts.line [
+                                line.monotone
+                                line.isAnimationActive false
+                                line.dot false
+                                line.strokeWidth 2
+                                line.stroke "#f97316"
+                                line.dataKey (fun (p: WeatherForecastPoint) ->
+                                    p.Temperature |> Option.defaultValue System.Double.NaN)
+                                line.name "Temperature (°C)"
                             ]
                         ]
                     ]
@@ -542,26 +642,29 @@ module ViewParts =
             series
             |> Array.sortBy (fun p -> p.Time)
 
-
         let chartData : CorrChartPoint array =
             filteredRaw
             |> Array.map (fun p ->
                 { Time        = p.Time
+                  DisplayDate = p.DisplayDate
                   Price       = p.Price
                   Temperature = p.Temperature })
 
         widget "Price vs temperature (Tallinn)" [
             Recharts.responsiveContainer [
-                responsiveContainer.height 350
+                responsiveContainer.height 340
                 responsiveContainer.chart (
                     Recharts.lineChart [
                         lineChart.data chartData
-                        lineChart.margin (10, 10, 10, 10)
+                        lineChart.margin (20, 20, 10, 5)
                         lineChart.children [
-                            Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
+                            Recharts.cartesianGrid [
+                                cartesianGrid.stroke "#1f2937"
+                                cartesianGrid.strokeDasharray (3, 3)
+                            ]
 
                             Recharts.xAxis [
-                                xAxis.dataKey (fun (p: CorrChartPoint) -> p.Time)
+                                xAxis.dataKey (fun (p: CorrChartPoint) -> p.DisplayDate)
                             ]
 
                             Recharts.yAxis [
@@ -579,6 +682,10 @@ module ViewParts =
                             Recharts.line [
                                 line.yAxisId "left"
                                 line.monotone
+                                line.isAnimationActive false
+                                line.dot false
+                                line.strokeWidth 2
+                                line.stroke "#6366f1"
                                 line.name "Price (€/MWh)"
                                 line.dataKey (fun (p: CorrChartPoint) ->
                                     p.Price |> Option.defaultValue Double.NaN)
@@ -587,49 +694,13 @@ module ViewParts =
                             Recharts.line [
                                 line.yAxisId "right"
                                 line.monotone
+                                line.isAnimationActive false
+                                line.dot false
+                                line.strokeWidth 2
+                                line.stroke "#f97316"
                                 line.name "Temperature (°C)"
                                 line.dataKey (fun (p: CorrChartPoint) ->
                                     p.Temperature |> Option.defaultValue Double.NaN)
-                            ]
-                        ]
-                    ]
-                )
-            ]
-        ]
-
-    let temperatureHistoryWidget (series: WeatherForecastPoint array) =
-        let filtered =
-            series
-            |> Array.sortBy (fun p -> p.Time)
-
-        widget "Temperature in Tallinn over time" [
-            Recharts.responsiveContainer [
-                responsiveContainer.height 350
-                responsiveContainer.chart (
-                    Recharts.lineChart [
-                        lineChart.data filtered
-                        lineChart.margin (10, 10, 10, 10)
-                        lineChart.children [
-                            Recharts.cartesianGrid [ cartesianGrid.strokeDasharray (3, 3) ]
-
-                            Recharts.xAxis [
-                                xAxis.dataKey (fun (p: WeatherForecastPoint) -> p.Time)
-                                xAxis.tickCount 8
-                            ]
-
-                            Recharts.yAxis [
-                                yAxis.dataKey (fun (p: WeatherForecastPoint) ->
-                                    p.Temperature |> Option.defaultValue System.Double.NaN)
-                            ]
-
-                            Recharts.tooltip []
-
-                            Recharts.line [
-                                line.isAnimationActive true
-                                line.monotone
-                                line.dataKey (fun (p: WeatherForecastPoint) ->
-                                    p.Temperature |> Option.defaultValue System.Double.NaN)
-                                line.name "Temperature (°C)"
                             ]
                         ]
                     ]
@@ -646,8 +717,9 @@ let navbar =
             style.position.sticky
             style.top 0
             style.zIndex 1000
-            style.backgroundColor "#0084ffff"
+            style.backgroundImage "linear-gradient(90deg,#0f172a,#1d4ed8)"
             style.minHeight (length.vh 8)
+            style.boxShadow(0, 10, 25, "rgba(15,23,42,0.6)")
         ]
         prop.children [
             Bulma.navbarBrand.a [
@@ -656,10 +728,12 @@ let navbar =
                         Bulma.title [
                             Html.span [
                                 prop.style [
-                                    style.color.white
+                                    style.color "#e5e7eb"
                                     style.fontWeight.bold
+                                    style.fontSize (length.em 1.3)
+                                    style.letterSpacing (length.em 0.06)
                                 ]
-                                prop.text "Bonus Coursework | Estonia Energy Dashboard"
+                                prop.text "Estonia Energy Dashboard"
                             ]
                         ]
                     ]
@@ -671,8 +745,11 @@ let navbar =
 let view (model: Model) dispatch =
     Html.div [
         prop.style [
-            style.backgroundColor "#dcf5f2ff"
+            // fond général en dégradé
+            style.backgroundImage "radial-gradient(circle at top,#1d4ed8 0,#020617 55%)"
+            style.backgroundColor "#020617"
             style.minHeight (length.vh 100)
+            style.paddingBottom 40
         ]
         prop.children [
             navbar
@@ -681,18 +758,25 @@ let view (model: Model) dispatch =
             Bulma.section [
                 Bulma.box [
                     prop.style [
-                        style.borderRadius 10
-                        style.boxShadow(0, 10, "rgba(0,0,0,0.12)")
-                        style.backgroundColor "#FF8C00"
+                        style.borderRadius 16
+                        style.boxShadow(0, 18, 40, "rgba(15,23,42,0.6)")
+                        style.backgroundImage "linear-gradient(135deg,#1d4ed8,#0f766e)"
+                        style.border(1, borderStyle.solid, "rgba(191,219,254,0.4)")
                     ]
                     prop.children [
                         Bulma.title [
                             color.hasTextWhite
+                            prop.style [
+                                style.fontSize (length.em 2.0)
+                            ]
                             prop.text "Real-time electricity insights for Estonia"
                         ]
                         Bulma.subtitle [
                             color.hasTextWhite
-                            prop.text "This dashboard monitors current prices, system balance and historical trends using Elering data."
+                            prop.style [
+                                style.opacity 0.9
+                            ]
+                            prop.text "Monitor current prices, grid status, and historical trends with live Elering and weather data."
                         ]
                     ]
                 ]
@@ -700,20 +784,21 @@ let view (model: Model) dispatch =
 
             // Section 1 : overview
             Bulma.section [
-                prop.style [ style.marginTop -50 ]
+                prop.style [ style.marginTop 10 ]
                 prop.children [
                     Bulma.box [
                         prop.style [
-                            style.boxShadow( 0, 8, "rgba(0, 20, 60, 0.12)")
-                            style.borderRadius 8
-                            style.backgroundColor "#FFFFFF"
+                            style.boxShadow( 0, 16, 40, "rgba(15,23,42,0.7)")
+                            style.borderRadius 16
+                            style.backgroundColor "rgba(15,23,42,0.9)"
+                            style.border(1, borderStyle.solid, "#1f2937")
                         ]
                         prop.children [
                             Bulma.level [
                                 Bulma.levelLeft [
                                     Bulma.levelItem [
                                         Bulma.title [
-                                            color.isDark
+                                            color.hasTextWhite
                                             prop.text "Real-time overview"
                                         ]
                                     ]
@@ -726,7 +811,9 @@ let view (model: Model) dispatch =
                                             prop.style [
                                                 style.fontSize (length.em 1.0)
                                                 style.fontWeight.bold
-                                                style.backgroundColor "#3388FF"
+                                                style.backgroundImage "linear-gradient(135deg,#6366f1,#0ea5e9)"
+                                                style.borderRadius 999
+                                                style.border(0, borderStyle.none, "transparent")
                                             ]
                                             prop.text "Refresh overview"
                                             prop.onClick (fun _ ->
@@ -746,7 +833,11 @@ let view (model: Model) dispatch =
                                     prop.children [
                                         match model.CurrentPrice with
                                         | Some p -> energyWidget p
-                                        | None -> Html.p "No price data yet."
+                                        | None ->
+                                            Html.p [
+                                                prop.style [ style.color "#e5e7eb" ]
+                                                prop.text "No price data yet."
+                                            ]
                                     ]
                                 ]
                             ]
@@ -757,19 +848,21 @@ let view (model: Model) dispatch =
 
             // Historical prices
             Bulma.section [
-                prop.style [ style.marginTop -60 ]
+                prop.style [ style.marginTop 20 ]
                 prop.children [
                     Bulma.box [
                         prop.style [
-                            style.boxShadow(0, 8, "rgba(0, 20, 60, 0.12)")
-                            style.borderRadius 8
-                            style.backgroundColor "#FFFFFF"
+                            style.boxShadow(0, 16, 40, "rgba(15,23,42,0.7)")
+                            style.borderRadius 16
+                            style.backgroundColor "rgba(15,23,42,0.9)"
+                            style.border(1, borderStyle.solid, "#1f2937")
                         ]
                         prop.children [
                             Bulma.level [
                                 Bulma.levelLeft [
                                     Bulma.levelItem [
                                         Bulma.title [
+                                            color.hasTextWhite
                                             prop.text "Over time evolution of electricity price"
                                         ]
                                     ]
@@ -792,10 +885,16 @@ let view (model: Model) dispatch =
                                                     style.fontWeight.bold
                                                     style.fontSize (length.em 1.0)
                                                     style.marginRight 8
+                                                    style.color "#e5e7eb"
                                                 ]
                                             ]
                                             Bulma.input.date [
                                                 prop.value model.PriceStartDate
+                                                prop.style [
+                                                    style.backgroundColor "#020617"
+                                                    style.color "#e5e7eb"
+                                                    style.border(1, borderStyle.solid, "#1f2937")
+                                                ]
                                                 prop.onChange (PriceStartChanged >> dispatch)
                                             ]
                                         ]
@@ -813,10 +912,16 @@ let view (model: Model) dispatch =
                                                     style.fontWeight.bold
                                                     style.fontSize (length.em 1.0)
                                                     style.marginRight 8
+                                                    style.color "#e5e7eb"
                                                 ]
                                             ]
                                             Bulma.input.date [
                                                 prop.value model.PriceEndDate
+                                                prop.style [
+                                                    style.backgroundColor "#020617"
+                                                    style.color "#e5e7eb"
+                                                    style.border(1, borderStyle.solid, "#1f2937")
+                                                ]
                                                 prop.onChange (PriceEndChanged >> dispatch)
                                             ]
                                         ]
@@ -828,9 +933,11 @@ let view (model: Model) dispatch =
                                             prop.style [
                                                 style.fontSize (length.em 1.0)
                                                 style.fontWeight.bold
-                                                style.backgroundColor "#3388FF"
+                                                style.backgroundImage "linear-gradient(135deg,#6366f1,#f97316)"
+                                                style.borderRadius 999
+                                                style.border(0, borderStyle.none, "transparent")
                                             ]
-                                            prop.text "Load prices"
+                                            prop.text "Load prices & temperatures"
                                             prop.onClick (fun _ -> dispatch LoadPriceRange)
                                         ]
                                     ]
@@ -841,26 +948,32 @@ let view (model: Model) dispatch =
                             | Some series when series.Length > 0 ->
                                 energyHistoryWidget series
                             | _ ->
-                                Html.p "Choose a date range and click \"Load prices\" to see the chart."
+                                Html.p [
+                                    prop.style [ style.color "#e5e7eb" ]
+                                    prop.text "Choose a date range and click \"Load prices & temperatures\" to see the charts."
+                                ]
                         ]
                     ]
                 ]
             ]
+
             // Historical temperatures
             Bulma.section [
-                prop.style [ style.marginTop -60 ]
+                prop.style [ style.marginTop 20 ]
                 prop.children [
                     Bulma.box [
                         prop.style [
-                            style.boxShadow(0, 8, "rgba(0, 20, 60, 0.12)")
-                            style.borderRadius 8
-                            style.backgroundColor "#FFFFFF"
+                            style.boxShadow(0, 16, 40, "rgba(15,23,42,0.7)")
+                            style.borderRadius 16
+                            style.backgroundColor "rgba(15,23,42,0.9)"
+                            style.border(1, borderStyle.solid, "#1f2937")
                         ]
                         prop.children [
                             Bulma.level [
                                 Bulma.levelLeft [
                                     Bulma.levelItem [
                                         Bulma.title [
+                                            color.hasTextWhite
                                             prop.text "Over time evolution of temperature (Tallinn)"
                                         ]
                                     ]
@@ -871,7 +984,10 @@ let view (model: Model) dispatch =
                             | Some series when series.Length > 0 ->
                                 temperatureHistoryWidget series
                             | _ ->
-                                Html.p "Choose a date range and click \"Load prices\" to load temperature history for the same period."
+                                Html.p [
+                                    prop.style [ style.color "#e5e7eb" ]
+                                    prop.text "Load prices & temperatures to display historical temperature for Tallinn."
+                                ]
                         ]
                     ]
                 ]
@@ -879,13 +995,30 @@ let view (model: Model) dispatch =
 
             // Correlation price / weather
             Bulma.section [
-                Bulma.box [
-                    Bulma.title [ prop.text "Correlation: electricity price vs temperature" ]
-                    match model.CorrelatedSeries with
-                    | Some series when series.Length > 0 ->
-                        priceWeatherCorrelationWidget series
-                    | _ ->
-                        Html.p "Load both price range and weather data to see the correlation."
+                prop.style [ style.marginTop 20; style.marginBottom 30 ]
+                prop.children [
+                    Bulma.box [
+                        prop.style [
+                            style.boxShadow(0, 16, 40, "rgba(15,23,42,0.7)")
+                            style.borderRadius 16
+                            style.backgroundColor "rgba(15,23,42,0.9)"
+                            style.border(1, borderStyle.solid, "#1f2937")
+                        ]
+                        prop.children [
+                            Bulma.title [
+                                color.hasTextWhite
+                                prop.text "Correlation: electricity price vs temperature"
+                            ]
+                            match model.CorrelatedSeries with
+                            | Some series when series.Length > 0 ->
+                                priceWeatherCorrelationWidget series
+                            | _ ->
+                                Html.p [
+                                    prop.style [ style.color "#e5e7eb" ]
+                                    prop.text "Load both price range and weather data to see the correlation."
+                                ]
+                        ]
+                    ]
                 ]
             ]
 
