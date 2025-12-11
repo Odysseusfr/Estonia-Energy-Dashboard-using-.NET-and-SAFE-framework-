@@ -345,29 +345,30 @@ module ViewParts =
     let private kpiTile (title:string) (value:string) (unitText:string) (bg:string) =
         Bulma.box [
             prop.style [
-                style.backgroundImage "linear-gradient(135deg, rgba(15,118,110,0.95), rgba(37,99,235,0.95))"
+                style.backgroundImage "linear-gradient(135deg, rgba(15,118,110,0.9), rgba(37,99,235,0.9))"
                 style.backgroundColor bg
                 style.color "#e5e7eb"
-                style.borderRadius 18
-                style.boxShadow(0, 14, 30, "rgba(15,23,42,0.5)")
-                style.padding 18
-                style.height (length.px 130)
+                style.borderRadius 14
+                style.boxShadow(0, 10, 22, "rgba(15,23,42,0.45)")
+                // ↓ moins de padding et moins de hauteur
+                style.padding 12
+                style.height (length.px 105)
                 style.border(1, borderStyle.solid, "rgba(148,163,184,0.35)")
             ]
             prop.children [
                 Html.p [
                     prop.style [
-                        style.fontSize (length.em 0.9)
+                        style.fontSize (length.em 0.8)
                         style.opacity 0.9
-                        style.marginBottom 4
-                        style.letterSpacing (length.em 0.08)
+                        style.marginBottom 2
+                        style.letterSpacing (length.em 0.06)
                         style.textTransform.uppercase
                     ]
                     prop.text title
                 ]
                 Html.p [
                     prop.style [
-                        style.fontSize (length.em 1.9)
+                        style.fontSize (length.em 1.6)
                         style.fontWeight.bold
                         style.marginBottom 2
                     ]
@@ -378,7 +379,7 @@ module ViewParts =
                 else
                     Html.p [
                         prop.style [
-                            style.fontSize (length.em 0.8)
+                            style.fontSize (length.em 0.75)
                             style.opacity 0.85
                         ]
                         prop.text unitText
@@ -549,6 +550,8 @@ module ViewParts =
 
     // --- Graphs ---
 
+        // --- Graphs ---
+
     let energyHistoryWidget (series: EnergyPricePoint array) =
         let filtered =
             series
@@ -556,11 +559,13 @@ module ViewParts =
 
         widget "Evolution of prices over time" [
             Recharts.responsiveContainer [
-                responsiveContainer.height 320
+                // ↓ avant 320
+                responsiveContainer.height 240
                 responsiveContainer.chart (
                     Recharts.lineChart [
                         lineChart.data filtered
-                        lineChart.margin (20, 20, 10, 5)
+                        // ↓ marges un peu réduites
+                        lineChart.margin (10, 10, 5, 0)
                         lineChart.children [
                             Recharts.cartesianGrid [
                                 cartesianGrid.stroke "#1f2937"
@@ -598,11 +603,12 @@ module ViewParts =
 
         widget "Temperature in Tallinn over time" [
             Recharts.responsiveContainer [
-                responsiveContainer.height 320
+                // ↓ avant 320
+                responsiveContainer.height 240
                 responsiveContainer.chart (
                     Recharts.lineChart [
                         lineChart.data filtered
-                        lineChart.margin (20, 20, 10, 5)
+                        lineChart.margin (10, 10, 5, 0)
                         lineChart.children [
                             Recharts.cartesianGrid [
                                 cartesianGrid.stroke "#1f2937"
@@ -651,11 +657,12 @@ module ViewParts =
 
         widget "Price vs temperature (Tallinn)" [
             Recharts.responsiveContainer [
-                responsiveContainer.height 340
+                // ↓ avant 340
+                responsiveContainer.height 260
                 responsiveContainer.chart (
                     Recharts.lineChart [
                         lineChart.data chartData
-                        lineChart.margin (20, 20, 10, 5)
+                        lineChart.margin (10, 10, 5, 0)
                         lineChart.children [
                             Recharts.cartesianGrid [
                                 cartesianGrid.stroke "#1f2937"
@@ -780,16 +787,20 @@ let view (model: Model) dispatch =
                 ]
             ]
 
-            // Section 1 : overview
+                        // Section 1 : overview
             Bulma.section [
-                prop.style [ style.marginTop 10 ]
+                // ↓ tu peux aussi mettre 0 si tu veux encore plus compact
+                prop.style [ style.marginTop 6 ]
                 prop.children [
                     Bulma.box [
                         prop.style [
-                            style.boxShadow( 0, 16, 40, "rgba(15,23,42,0.7)")
-                            style.borderRadius 16
+                            style.boxShadow(0, 12, 30, "rgba(15,23,42,0.6)")
+                            style.borderRadius 14
                             style.backgroundColor "rgba(15,23,42,0.9)"
                             style.border(1, borderStyle.solid, "#1f2937")
+                            // ↓ on réduit le padding interne de la box overview
+                            style.paddingTop 10
+                            style.paddingBottom 10
                         ]
                         prop.children [
                             Bulma.level [
@@ -797,6 +808,7 @@ let view (model: Model) dispatch =
                                     Bulma.levelItem [
                                         Bulma.title [
                                             color.hasTextWhite
+                                            prop.style [ style.marginBottom 8 ]
                                             prop.text "Real-time overview"
                                         ]
                                     ]
@@ -807,11 +819,15 @@ let view (model: Model) dispatch =
                                             color.hasTextWhite
                                             if model.ServerState = Loading then button.isLoading
                                             prop.style [
-                                                style.fontSize (length.em 1.0)
+                                                style.fontSize (length.em 0.95)
                                                 style.fontWeight.bold
                                                 style.backgroundImage "linear-gradient(135deg,#6366f1,#0ea5e9)"
                                                 style.borderRadius 999
                                                 style.border(0, borderStyle.none, "transparent")
+                                                style.paddingLeft 14
+                                                style.paddingRight 14
+                                                style.paddingTop 6
+                                                style.paddingBottom 6
                                             ]
                                             prop.text "Refresh overview"
                                             prop.onClick (fun _ ->
@@ -823,8 +839,13 @@ let view (model: Model) dispatch =
                                 ]
                             ]
 
+                            // KPI prix / prod / conso / fréquence
                             overviewTiles model
+
+                            // KPI AC / renouvelable / solaire / température
                             overviewTempTile model
+
+                            // Widget prix courant
                             Bulma.columns [
                                 Bulma.column [
                                     column.isHalf

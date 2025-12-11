@@ -15,6 +15,21 @@ This application significantly expands the original SAFE Dojo, forming a well-st
 
 ---
 
+## Screenshots
+
+### Main dashboard & overview
+
+![Estonia Energy Dashboard overview](images/Overview.png)
+
+### Electricity price over time
+
+![Electricity price evolution chart](images/Electricity&#32;Price.png)
+
+### Correlation between electricity price and temperature
+
+![Correlation price vs temperature chart](images/Correlation.png)
+
+---
 # 1. Prerequisites
 
 Before running the application, install the following:
