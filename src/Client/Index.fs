@@ -301,7 +301,6 @@ module ViewParts =
     let widget (title: string) (content: ReactElement list) =
         Bulma.box [
             prop.style [
-                // carte blanche, légèrement teintée
                 style.backgroundColor "#0b1120"
                 style.borderRadius 14
                 style.boxShadow(0, 18, 40, "rgba(15,23,42,0.45)")
@@ -745,7 +744,6 @@ let navbar =
 let view (model: Model) dispatch =
     Html.div [
         prop.style [
-            // fond général en dégradé
             style.backgroundImage "radial-gradient(circle at top,#1d4ed8 0,#020617 55%)"
             style.backgroundColor "#020617"
             style.minHeight (length.vh 100)

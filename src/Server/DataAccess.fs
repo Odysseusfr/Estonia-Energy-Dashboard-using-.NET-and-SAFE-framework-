@@ -52,26 +52,21 @@ module Energy =
 
     // ---- Caches Energy ----
 
-    // Prix courant : 5 minutes
     let private currentCacheTtl = TimeSpan.FromMinutes 5.
     let mutable private currentCache : (DateTime * EnergyPricePoint) option = None
 
-    // Plages de prix : 30 minutes
     let private rangeCacheTtl = TimeSpan.FromMinutes 30.
     let private rangeCache =
         ConcurrentDictionary<string, DateTime * EnergyPricePoint array>()
 
-    // System latest : 15 secondes
     let private systemLatestTtl = TimeSpan.FromSeconds 15.
     let mutable private systemLatestCache : (DateTime * SystemStatusPoint) option = None
 
-    /// Prix courant avec cache
     let getCurrentEnergyPrice () = async {
         let now = DateTime.UtcNow
 
         match currentCache with
         | Some (ts, value) when now - ts < currentCacheTtl ->
-            // Cache encore frais
             return value
 
         | _ ->
@@ -96,7 +91,6 @@ module Energy =
             with ex ->
                 printfn "Failed to fetch energy price data: %O" ex
 
-                // Si on a déjà une valeur en cache, on la réutilise
                 match currentCache with
                 | Some (_, value) -> return value
                 | None ->
@@ -109,14 +103,12 @@ module Energy =
                           Area           = "EE" }
     }
 
-    /// Série d’énergie : cache par (startIso,endIso)
     let getEnergyPriceRange (startIso: string) (endIso: string) = async {
         let now = DateTime.UtcNow
         let key = $"{startIso}|{endIso}"
 
         match rangeCache.TryGetValue key with
         | true, (ts, value) when now - ts < rangeCacheTtl ->
-            // Cache encore valide
             return value
 
         | _ ->
@@ -146,7 +138,6 @@ module Energy =
 
             with ex ->
                 printfn "Failed to fetch energy price range data: %O" ex
-                // Fallback sur cache éventuel
                 match rangeCache.TryGetValue key with
                 | true, (_, value) -> return value
                 | _ -> return [||]
@@ -210,10 +201,6 @@ module Energy =
 
 [<AutoOpen>]
 module Weather =
-
-    // SAMPLE important :
-    // - ta1ha est une STRING avec virgule
-    // - les autres champs montrent la structure réelle de l'API
     [<Literal>]
     let SampleObservationHotIndex = """
     {
@@ -244,14 +231,11 @@ module Weather =
     }
     """
 
-    // IMPORTANT : pas de Culture, et InferTypesFromValues = false
-    // => Ta1ha : string option
     type ObservationHotIndex =
         JsonProvider<SampleObservationHotIndex, InferTypesFromValues = false>
 
     let private tallinnHistoryStationName = "Tallinn-Harku"
 
-    // Cache météo historique : par (startIso,endIso), TTL 6h
     let private weatherCacheTtl = TimeSpan.FromHours 6.
     let private weatherCache =
         ConcurrentDictionary<string, DateTime * WeatherForecastPoint array>()
@@ -307,14 +291,12 @@ module Weather =
             let endDate =
                 DateTime.Parse(endIso, null, DateTimeStyles.RoundtripKind).Date
 
-            // range de dates [startDate .. endDate]
             let rec loop (d: DateTime) acc =
                 if d > endDate then List.rev acc
                 else loop (d.AddDays(1.0)) (d :: acc)
 
             let days = loop startDate []
 
-            // 1 seul point par jour : par ex. 12h
             let requests =
                 [ for d in days do
                     let hour = 12
